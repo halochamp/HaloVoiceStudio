@@ -1,0 +1,17 @@
+outputs/
+# your reference voices stay private; only the built-in default (an AI-generated voice) ships
+voices/*
+!voices/default/
+server.log
+__pycache__/
+tests/work/
+.DS_Store
+weights/DONE*
+weights/FAILED*
+weights/*.part
+weights/*.log
+weights/*.out
+weights/progress*.csv
+weights/status*.json
+weights/*.pid
+glossary.json
