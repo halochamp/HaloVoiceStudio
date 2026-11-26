@@ -43,6 +43,8 @@ JOB_PYTHON = Path(os.environ.get("VOICESTUDIO_PYTHON", ENVS / "speech/bin/python
 OMNI_PYTHON = Path(os.environ.get("VOICESTUDIO_OMNI_PYTHON", ENVS / "omnivoice/bin/python"))   # runs the OmniVoice worker
 F5_DIR = Path(os.environ.get("VOICESTUDIO_F5_DIR", AUDIO_MODELS / "f5-th-v2"))             # optional: bring your own F5-TTS-TH-V2 files
 OMNI_DIR = Path(os.environ.get("VOICESTUDIO_OMNI_DIR", AUDIO_MODELS / "omnivoice"))
+C4_PYTHON = Path(os.environ.get("VOICESTUDIO_C4_PYTHON", ENVS / "confucius4/bin/python"))   # made by `./install.sh --confucius4`; runs the Confucius4 worker (mlx-audio 0.6.8)
+C4_MODEL = os.environ.get("VOICESTUDIO_C4_MODEL", "mlx-community/Confucius4-TTS-mlx-int8")   # Hugging Face repo id (read from the local cache only) or a folder
 ACE_PYTHON = Path(os.environ.get("VOICESTUDIO_ACE_PYTHON", AUDIO_MODELS / "envs/acestep/bin/python"))   # uv env that holds ACE-Step and nothing else
 ACE_RUN_DIR = Path(os.environ.get("VOICESTUDIO_ACE_RUN_DIR", AUDIO_MODELS / "envs/acestep-ckpt"))       # symlinks to the weights + its own copies of the .py files
 SAO_PYTHON = Path(os.environ.get("VOICESTUDIO_SAO_PYTHON", AUDIO_MODELS / "envs/sao/bin/python"))        # uv env that holds Stable Audio Open and nothing else
@@ -56,7 +58,7 @@ BIG_PORTS = [int(p) for p in os.environ.get("VOICESTUDIO_BIG_PORTS", "").split("
 DEFAULTS = {"engine": "omnivoice", "voice": "default", "speed": 1.0, "quality": "balanced"}
 # Reading speed when none is given, per engine: OmniVoice 1.15 (judged by ear at 1.0 / 1.1 / 1.2: 1.1 a little slow, 1.2 a little fast);
 # F5 keeps 1.0 (never judged at another speed).  An explicit speed always wins.
-ENGINE_DEFAULT_SPEED = {"omnivoice": 1.15, "f5": 1.0}
+ENGINE_DEFAULT_SPEED = {"omnivoice": 1.15, "f5": 1.0, "confucius4": 1.0}   # Confucius4 has no speed control: the job always sends 1.0
 SPEED_RANGE = (0.8, 1.2)
 MUSIC_SECONDS = (10.0, 180.0)   # ACE-Step takes 10-600 s; the cap keeps one job inside a sensible time on this Mac
 MUSIC_DEFAULT_SECONDS = 30.0
@@ -97,6 +99,10 @@ ENGINES = {
     "f5": {"kind": "speech", "label": "F5-TTS-TH-V2",
            "about": "Thai only (refuses mostly-English text); optional: bring your own F5-TTS-TH-V2 files",
            "license": "licence of the F5-TTS-TH-V2 weights: check the source you got them from"},
+    "confucius4": {"kind": "speech", "label": "Confucius4-TTS",
+                   "about": "Thai + English, clones a reference voice (2-8 s); pacing judged better than OmniVoice's but its voice judged worse (by ear, 2026-11-26); "
+                            "no speed control and no voice design; the 8-12 kHz band its vocoder does not make is rebuilt",
+                   "license": "Apache-2.0 (model and MLX port): commercial use allowed; the licences of its bundled BigVGAN / speaker-encoder parts are not checked yet"},
     "acestep": {"kind": "music", "label": "ACE-Step 1.5", "about": "text to music (songs, background music)",
                 "license": "MIT", "manifest": "manifest_audio.txt", "done": "DONE_audio", "status": "status_audio.json",
                 "dest": Path.home() / "Models/AudioStudio/ACE-Step-1.5", "runner": ROOT / "engine/music_job.py"},
@@ -171,6 +177,18 @@ def download_state(status_file: Path) -> dict:
             "percent": round(100 * done / total, 1) if total else 0}
 
 
+def c4_weights_present() -> bool:
+    """The Confucius4 MLX weights: a local folder, or the Hugging Face cache entry of the repo id (the worker never downloads inside a job)."""
+    if Path(C4_MODEL).is_dir():
+        return (Path(C4_MODEL) / "t2s_model.safetensors").is_file()
+    hub = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get("HF_HOME") or "~/.cache/huggingface").expanduser() / "hub").expanduser()
+    snapshots = hub / ("models--" + C4_MODEL.replace("/", "--")) / "snapshots"
+    try:
+        return any((s / "t2s_model.safetensors").is_file() for s in snapshots.iterdir())
+    except OSError:
+        return False
+
+
 def engine_state(engine_id: str) -> dict:
     """{"ready": bool, "reason": code, "hint": text}; a slot engine is ready only when its weights are complete AND its runner exists."""
     spec = ENGINES[engine_id]
@@ -179,12 +197,19 @@ def engine_state(engine_id: str) -> dict:
     if spec["kind"] == "speech":
         checks = [(JOB_PYTHON, "the speech env python (runs the job" + (" and the F5 worker" if engine_id == "f5" else "") + ")"),
                   (ROOT / "engine/speech_job.py", "engine/speech_job.py")]
-        checks += [(OMNI_PYTHON, "the omnivoice env python"), (OMNI_DIR / "model.safetensors", "the OmniVoice weights")] if engine_id == "omnivoice" else \
-                  [(F5_DIR / "model_350000.pt", "the F5-TTS-TH-V2 checkpoint"), (F5_DIR / "vocab.txt", "the F5 vocab file")]
+        if engine_id == "omnivoice":
+            checks += [(OMNI_PYTHON, "the omnivoice env python"), (OMNI_DIR / "model.safetensors", "the OmniVoice weights")]
+        elif engine_id == "confucius4":
+            checks += [(C4_PYTHON, "the confucius4 env python (./install.sh --confucius4, mlx-audio 0.6.8)"), (ROOT / "engine/worker_confucius4.py", "engine/worker_confucius4.py")]
+        else:
+            checks += [(F5_DIR / "model_350000.pt", "the F5-TTS-TH-V2 checkpoint"), (F5_DIR / "vocab.txt", "the F5 vocab file")]
         if not os.environ.get("VOICESTUDIO_RUNNER"):
             for path, what in checks:
                 if not path.is_file():
                     return {"ready": False, "reason": "engine_files_missing", "hint": f"{spec['label']}: {what} is missing: {path}"}
+            if engine_id == "confucius4" and not c4_weights_present():
+                return {"ready": False, "reason": "engine_files_missing",
+                        "hint": f"{spec['label']}: the MLX weights are not in the Hugging Face cache; download them once with: hf download {C4_MODEL}"}
         return {"ready": True, "reason": "ok"}
     rows = read_manifest(WATCHDOG / spec["manifest"])
     done_mark = WATCHDOG / spec["done"]
@@ -373,6 +398,8 @@ def parse_params(body: dict) -> dict:
         raise BadRequest("speed must be a number", "0.8 (slower) to 1.2 (faster); 1.0 is natural.") from None
     if not SPEED_RANGE[0] <= speed <= SPEED_RANGE[1]:
         raise BadRequest(f"speed must be between {SPEED_RANGE[0]} and {SPEED_RANGE[1]}", "0.8 (slower) to 1.2 (faster); 1.0 is natural.")
+    if engine == "confucius4":
+        speed = 1.0   # no speed control: one value, so a job never claims a speed the model did not apply
     quality = str(body.get("quality") or DEFAULTS["quality"]).strip().casefold()
     if quality not in ("fast", "balanced"):
         raise BadRequest("quality must be fast or balanced", "Only the F5 engine uses it: fast = nfe 16, one take; balanced = nfe 32.")
@@ -387,7 +414,7 @@ def parse_params(body: dict) -> dict:
         raise BadRequest("seed must not be negative", "Use 0 or a positive whole number, or leave it empty for a random one.")
     name = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:MAX_NAME]
     return {"engine": engine, "text": text, "voice": voice, "speed": round(speed, 2), "name": name,
-            "quality": None if engine == "omnivoice" else quality, "design": design or None, "seed": seed if design else None}
+            "quality": quality if engine == "f5" else None, "design": design or None, "seed": seed if design else None}
 
 
 def build_command(job: dict, outdir: Path) -> list[str]:
@@ -412,7 +439,8 @@ def build_command(job: dict, outdir: Path) -> list[str]:
         return cmd
     cmd = [*RUNNER, "--text-file", str(outdir / "script.txt"), "--name", (p["name"] or "script") + ".txt", "--engine", p["engine"],
            "--voice", p["voice"], "--speed", str(p["speed"]), "--out-dir", str(outdir), "--voices-dir", str(VOICES_DIR),
-           "--f5-dir", str(F5_DIR), "--omni-python", str(OMNI_PYTHON), "--omni-dir", str(OMNI_DIR), "--glossary", str(GLOSSARY)]
+           "--f5-dir", str(F5_DIR), "--omni-python", str(OMNI_PYTHON), "--omni-dir", str(OMNI_DIR),
+           "--c4-python", str(C4_PYTHON), "--c4-model", str(C4_MODEL), "--glossary", str(GLOSSARY)]
     if p["quality"]:
         cmd += ["--quality", p["quality"]]
     if p["design"]:

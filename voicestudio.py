@@ -4,7 +4,7 @@
 Standard library only; run it with any python3. It starts the local server if it is not running.
 Every command prints ONE JSON object on stdout (errors carry a `hint`); progress goes to stderr.
 
-    voicestudio.py say "สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด" [--engine omnivoice|f5] [--voice default] [--speed 1.15] [--out a.m4a]
+    voicestudio.py say "สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด" [--engine omnivoice|f5|confucius4] [--voice default] [--speed 1.15] [--out a.m4a]
     voicestudio.py say "..." --design "female, young adult, low pitch" [--seed 7]    # OmniVoice designs a voice from traits (no clip needed)
     voicestudio.py say --file script.txt --engine omnivoice
     voicestudio.py wait <id>            # blocks at most 100 s per call: safe inside a 2-minute tool timeout; run it again
@@ -36,11 +36,11 @@ BASE = f"http://127.0.0.1:{PORT}"
 WAIT_SLICE = 100
 
 USAGE = """Usage (python3 voicestudio.py):
-  say "text" | say --file script.txt   [--engine omnivoice|f5] [--voice ID] [--speed 0.8-1.2, default 1.15 omnivoice / 1.0 f5] [--quality fast|balanced (f5)]
+  say "text" | say --file script.txt   [--engine omnivoice|f5|confucius4] [--voice ID] [--speed 0.8-1.2, default 1.15 omnivoice / 1.0 f5; ignored by confucius4] [--quality fast|balanced (f5)]
                                        [--design "gender, age, pitch, whisper, accent" --seed N (OmniVoice)] [--name LABEL] [--no-wait] [--timeout S] [--out FILE.m4a]
   wait <id> [--timeout S] [--out FILE.m4a]     blocks at most 100 s per call; repeat until status is done / error / cancelled
   job <id> | jobs | gallery [--limit N] | cancel <id> | voices | engines | status | stop
-  prep "text" | prep --file script.txt [--engine omnivoice|f5] [--markdown]   show the exact pieces the voice model will read (no server, no GPU):
+  prep "text" | prep --file script.txt [--engine omnivoice|f5|confucius4] [--markdown]   show the exact pieces the voice model will read (no server, no GPU):
                                                check this before `say`, e.g. "ๆ" -> repeated word and digits -> Thai words for OmniVoice
   music "prompt" [--seconds 10-180] [--lyrics TEXT | --lyrics-file F] [--language en|th|..] [--seed N] [--fast] [--bits 32|16|8] [--name L] [--no-wait] [--out F.m4a]
                                                ACE-Step 1.5 (prompt in English works best; --fast skips the language model: less RAM/time, plainer plan;
@@ -48,7 +48,8 @@ USAGE = """Usage (python3 voicestudio.py):
   sfx "prompt" [--seconds 1-47] [--steps 10-200] [--negative TEXT] [--seed N] [--name L] [--no-wait] [--out F.m4a]
                                                sound effects / ambience (Stable Audio Open 1.0, English prompts, 100 steps take ~27 s whatever the length, 47 s max).
                                                Licence: Stability AI Community License; when you show or share the result, display "Powered by Stability AI"
-Engines: omnivoice = Thai + English (non-commercial licence, the default); f5 = Thai only. Voices: `voices` (the same list as the Text to Speech tab).
+Engines: omnivoice = Thai + English (non-commercial licence, the default); confucius4 = Thai + English (Apache-2.0; better pacing, a voice judged worse by the maintainer's ears; no speed control, no voice design);
+         f5 = Thai only. Voices: `voices` (the same list as the Text to Speech tab).
 Numbers: Thai text gets Thai number words automatically; English text keeps its digits (OmniVoice reads them in English).
 Repetition mark: OmniVoice gets "ๆ" written out ("ค่อยๆ" -> "ค่อยค่อย") because it misreads the mark; on-screen text can keep "ๆ".
 Design traits (one per group): gender male|female; age child|teenager|young adult|middle-aged|elderly; pitch very low|low|moderate|high|very high pitch;
@@ -183,15 +184,15 @@ def prep_text(args) -> dict:
         markdown = markdown or file.suffix.casefold() in {".md", ".markdown"}
     if not (text or "").strip():
         fail("prep needs text or --file")
-    if args.engine not in ("omnivoice", "f5"):
-        fail("--engine must be omnivoice or f5")
+    if args.engine not in ("omnivoice", "f5", "confucius4"):
+        fail("--engine must be omnivoice, f5 or confucius4")
     envs = Path(os.environ.get("VOICESTUDIO_ENVS", Path(os.environ.get("VOICESTUDIO_AUDIO_MODELS", Path.home() / "Models/AudioStudio")) / "envs"))
     python = Path(os.environ.get("VOICESTUDIO_PYTHON", envs / "speech/bin/python"))
     if not python.exists():
         fail(f"the speech env python is missing: {python} (run ./install.sh)")
     code = ("import json, sys; sys.path.insert(0, sys.argv[1]); import textprep as t\n"
             "paras, counts = t.clean_document(sys.stdin.read(), markdown=sys.argv[3] == '1')\n"
-            "pieces, stats = t.plan_pieces(paras, sys.argv[2])\n"
+            "pieces, stats = t.plan_pieces(paras, 'f5' if sys.argv[2] == 'f5' else 'omnivoice')\n"   # Confucius4 plans pieces like OmniVoice
             "print(json.dumps({'status': 'ok', 'engine': sys.argv[2], 'stats': stats, 'cleaned': counts,"
             " 'text': ' '.join(p['text'] for p in pieces), 'pieces': pieces}, ensure_ascii=False))")
     proc = subprocess.run([str(python), "-I", "-c", code, str(ROOT / "engine"), args.engine, "1" if markdown else "0"],

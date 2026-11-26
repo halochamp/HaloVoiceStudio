@@ -12,7 +12,7 @@ from pathlib import Path
 
 ap = argparse.ArgumentParser()
 for flag in ("--text-file", "--name", "--engine", "--quality", "--voice", "--design", "--seed", "--speed", "--out-dir", "--voices-dir", "--f5-dir",
-             "--omni-python", "--omni-dir", "--glossary"):
+             "--omni-python", "--omni-dir", "--c4-python", "--c4-model", "--glossary"):
     ap.add_argument(flag)
 a = ap.parse_args()
 mode = os.environ.get("FAKE_MODE", "ok")

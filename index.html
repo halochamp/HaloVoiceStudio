@@ -43,8 +43,8 @@ audio { width:100%; margin-top:6px; }
 </head>
 <body>
 <header>
-  <h1>HaloVoiceStudio</h1><span class="badge">F5 · OmniVoice</span>
-  <span class="lic" id="license">อ่านข้อความเป็นเสียงไทย/อังกฤษด้วยโมเดลในเครื่อง · OmniVoice ใช้เชิงพาณิชย์ไม่ได้ (CC-BY-NC) · เสียงตัวอย่างบางตัวใช้ส่วนตัวเท่านั้น (ดูหมายเหตุใต้ชื่อเสียง)</span>
+  <h1>HaloVoiceStudio</h1><span class="badge">F5 · OmniVoice · Confucius4</span>
+  <span class="lic" id="license">อ่านข้อความเป็นเสียงไทย/อังกฤษด้วยโมเดลในเครื่อง · OmniVoice ใช้เชิงพาณิชย์ไม่ได้ (CC-BY-NC) ส่วน Confucius4 เป็น Apache-2.0 · เสียงตัวอย่างบางตัวใช้ส่วนตัวเท่านั้น (ดูหมายเหตุใต้ชื่อเสียง)</span>
 </header>
 <main>
 <section>
@@ -209,6 +209,9 @@ function onEngine() {
   $("quality-box").classList.toggle("hidden", id !== "f5");
   $("vmode-box").classList.toggle("hidden", id !== "omnivoice");
   if (!$("speed").dataset.touched) $("speed").value = id === "omnivoice" ? "1.15" : "1.0";   // the engine's default until the user types one
+  $("speed").disabled = id === "confucius4";   // Confucius4 has no speed control: the job always reads at 1.0
+  $("speed").title = id === "confucius4" ? "Confucius4 ไม่มีตัวปรับความเร็ว" : "";
+  if (id === "confucius4") $("speed").value = "1.0";
   if (id !== "omnivoice") $("vmode").value = "ref";
   const design = $("vmode").value === "design";
   $("ref-box").classList.toggle("hidden", design);

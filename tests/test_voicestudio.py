@@ -190,6 +190,25 @@ class ServerTests(unittest.TestCase):
         self.assertIsNone(no_design["params"]["design"])
         self.assertNotIn("--design", Path(no_design["dir"], "args.json").read_text())
 
+    def test_confucius4_engine_args_speed_and_refusals(self):
+        status = self.h.call("/api/status")[1]
+        self.assertTrue(status["engines"]["confucius4"]["ready"])
+        self.assertIn("Apache-2.0", status["engines"]["confucius4"]["license"])
+        self.assertEqual(status["defaults"]["engine"], "omnivoice", "OmniVoice stays the default")
+        job = self.h.wait(self.h.submit(text="สวัสดี", engine="confucius4", speed=0.9, quality="fast")["id"])
+        self.assertEqual(job["status"], "done", job)
+        a = self.h.args_of(job)
+        self.assertEqual((a["engine"], a["speed"], a["quality"], a["design"]), ("confucius4", "1.0", None, None), "no speed control, no F5 quality")
+        self.assertTrue(a["c4_python"].endswith("confucius4/bin/python"))
+        self.assertEqual(a["c4_model"], "mlx-community/Confucius4-TTS-mlx-int8")
+        self.assertEqual((job["params"]["speed"], job["params"]["quality"]), (1.0, None))
+        code, resp = self.h.call("/api/jobs", {"text": "x", "engine": "confucius4", "design": "female"})
+        self.assertEqual(code, 400)
+        self.assertIn("needs the OmniVoice engine", resp["error"])
+        self.assertEqual(self.h.call("/api/jobs", {"text": "x", "engine": "confucius4", "speed": 5})[0], 400, "an out-of-range speed is still refused")
+        english = self.h.wait(self.h.submit(text="Hello there, this is English.", engine="confucius4")["id"])
+        self.assertEqual(english["status"], "done", "unlike F5, Confucius4 reads English")
+
     def test_status_exposes_design_traits_and_estimates(self):
         done = self.h.wait(self.h.submit(text="ข้อความยาวพอสมควรสำหรับประมาณเวลา")["id"])
         self.assertEqual(done["status"], "done")
@@ -320,7 +339,8 @@ class EngineReadiness(unittest.TestCase):
     def test_speech_engine_not_ready_when_files_missing(self):
         nope = Path(tempfile.gettempdir()) / "nope-voicestudio"
         h = Harness(extra_env={"VOICESTUDIO_SKIP_READY": "0", "VOICESTUDIO_RUNNER": "", "VOICESTUDIO_F5_DIR": str(nope / "f5"), "VOICESTUDIO_OMNI_DIR": str(nope / "omni"),
-                                 "VOICESTUDIO_PYTHON": sys.executable, "VOICESTUDIO_OMNI_PYTHON": sys.executable})   # interpreters exist: only the weights are missing
+                                 "VOICESTUDIO_PYTHON": sys.executable, "VOICESTUDIO_OMNI_PYTHON": sys.executable,
+                                 "VOICESTUDIO_C4_PYTHON": str(nope / "c4/bin/python")})   # interpreters exist: only the weights are missing (the Confucius4 env is made missing too)
         h.start()
         try:
             status = h.call("/api/status")[1]
@@ -328,11 +348,46 @@ class EngineReadiness(unittest.TestCase):
             self.assertEqual(status["engines"]["omnivoice"]["reason"], "engine_files_missing")
             self.assertIn("OmniVoice weights", status["engines"]["omnivoice"]["hint"])
             self.assertIn("F5-TTS-TH-V2 checkpoint", status["engines"]["f5"]["hint"])
+            self.assertEqual(status["engines"]["confucius4"]["reason"], "engine_files_missing")
+            self.assertIn("confucius4 env python", status["engines"]["confucius4"]["hint"])
             code, resp = h.call("/api/jobs", {"text": "x"})
             self.assertEqual(code, 503)
             self.assertIn("is missing", resp["hint"])
         finally:
             h.close()
+
+    def test_confucius4_weights_missing_says_how_to_download_them(self):
+        nope = Path(tempfile.gettempdir()) / "nope-voicestudio-c4"
+        h = Harness(extra_env={"VOICESTUDIO_SKIP_READY": "0", "VOICESTUDIO_RUNNER": "", "VOICESTUDIO_C4_PYTHON": sys.executable,
+                               "VOICESTUDIO_PYTHON": sys.executable, "VOICESTUDIO_C4_MODEL": str(nope / "weights")})
+        h.start()
+        try:
+            state = h.call("/api/status")[1]["engines"]["confucius4"]
+            self.assertFalse(state["ready"])
+            self.assertIn("hf download", state["hint"])
+            self.assertIn(str(nope / "weights"), state["hint"])
+            code, resp = h.call("/api/jobs", {"text": "x", "engine": "confucius4"})
+            self.assertEqual(code, 503)
+        finally:
+            h.close()
+
+    def test_confucius4_weights_are_found_in_a_local_folder_or_the_hf_cache(self):
+        tmp = Path(tempfile.mkdtemp(prefix="vs-c4-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        folder = tmp / "weights"
+        folder.mkdir()
+        (folder / "t2s_model.safetensors").write_bytes(b"x")
+        snap = tmp / "hub" / "models--mlx-community--Confucius4-TTS-mlx-int8" / "snapshots" / "abc"
+        snap.mkdir(parents=True)
+        (snap / "t2s_model.safetensors").write_bytes(b"x")
+        for model, cache in ((str(folder), {}), ("mlx-community/Confucius4-TTS-mlx-int8", {"HF_HUB_CACHE": str(tmp / "hub")})):
+            h = Harness(extra_env={"VOICESTUDIO_SKIP_READY": "0", "VOICESTUDIO_RUNNER": "", "VOICESTUDIO_C4_PYTHON": sys.executable,
+                                   "VOICESTUDIO_PYTHON": sys.executable, "VOICESTUDIO_C4_MODEL": model, **cache})
+            h.start()
+            try:
+                self.assertTrue(h.call("/api/status")[1]["engines"]["confucius4"]["ready"], model)
+            finally:
+                h.close()
 
 
 class CliTests(unittest.TestCase):
@@ -830,6 +885,55 @@ class SfxJobScript(unittest.TestCase):
         self.assertEqual(sampler(0.3, 0.0), ("zeros", (1, 2, 3)))
 
 
+class Confucius4Worker(unittest.TestCase):
+    """engine/worker_confucius4.py: the text guard and the JSON-lines contract that need no model (the real model is in RealModels)."""
+    WORKER = ROOT / "engine" / "worker_confucius4.py"
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("worker_confucius4", cls.WORKER)
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+
+    def test_a_sentence_mark_is_added_and_marked_or_short_text_is_left_alone(self):
+        self.assertEqual(self.mod.prepare_text("สวัสดีครับ"), "สวัสดีครับ.")
+        self.assertEqual(self.mod.prepare_text("  สวัสดี   ครับ. วันนี้  "), "สวัสดี ครับ. วันนี้.")
+        self.assertEqual(self.mod.prepare_text("ข้อความ. อีกข้อความ?"), "ข้อความ. อีกข้อความ?")
+        self.assertEqual(self.mod.prepare_text(""), "")
+
+    def test_one_long_unmarked_thai_sentence_is_split_at_spaces_never_mid_word(self):
+        long_text = " ".join(["พรทิพย์ผู้บัญชาการเห็นหุ่นยนต์หลายสิบตัว"] * 5)
+        prepared = self.mod.prepare_text(long_text)
+        parts = prepared.rstrip(".").split("; ")
+        self.assertGreaterEqual(len(parts), 3)
+        self.assertTrue(all(len(p) <= 80 for p in parts), [len(p) for p in parts])
+        self.assertEqual(" ".join(parts), long_text, "only the separators changed: no word was cut")
+        self.assertTrue(prepared.endswith("."))
+
+    def test_english_is_not_split_by_the_thai_80_character_rule(self):
+        english = "This is a fairly long English sentence that has plenty of words in it and one more clause without any mark at all"
+        self.assertNotIn(";", self.mod.prepare_text(english, "en"))
+
+    def _talk(self, *requests):
+        proc = subprocess.run([sys.executable, str(self.WORKER)], input="".join(json.dumps(r) + "\n" for r in requests),
+                              capture_output=True, text=True, timeout=60)
+        return proc, [json.loads(line) for line in proc.stdout.splitlines()]
+
+    def test_protocol_errors_are_replies_not_crashes_and_quit_ends_it(self):
+        proc, replies = self._talk({"cmd": "synth", "text": "x", "out": "/tmp/x.wav"}, {"cmd": "load", "ref_wav": "/nonexistent.wav"},
+                                   {"cmd": "dance"}, {"cmd": "quit"})
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual([r["ok"] for r in replies], [False, False, False, True])
+        self.assertIn("send a load command first", replies[0]["error"])
+        self.assertIn("reference clip not found", replies[1]["error"])
+        self.assertIn("unknown command", replies[2]["error"])
+
+    def test_stdout_carries_only_protocol_lines(self):
+        proc, replies = self._talk({"cmd": "dance"}, {"cmd": "quit"})
+        self.assertEqual(len(proc.stdout.splitlines()), len(replies))
+
+
 class Separation(unittest.TestCase):
     """The engine code is self-contained: no import of other projects' module names, no sys.path into them."""
 
@@ -985,6 +1089,7 @@ class RealModels(unittest.TestCase):
         engines = self.h.call("/api/status")[1]["engines"]
         self.assertTrue(engines["f5"]["ready"], engines["f5"])
         self.assertTrue(engines["omnivoice"]["ready"], engines["omnivoice"])
+        self.assertTrue(engines["confucius4"]["ready"], engines["confucius4"])
 
     def run_job(self, **body) -> dict:
         job = self.h.wait(self.h.submit(**body)["id"], timeout=400)
@@ -1006,6 +1111,12 @@ class RealModels(unittest.TestCase):
 
     def test_omnivoice_design(self):
         self.run_job(engine="omnivoice", text="ทดสอบเสียงที่ออกแบบจากลักษณะ ผู้หญิงวัยหนุ่มสาว ระดับเสียงปานกลาง อ่านข่าวเศรษฐกิจประจำวันให้ฟังอย่างชัดเจน", design="female, young adult", seed=7)
+
+    def test_confucius4_thai_english_and_a_template_voice(self):
+        text = "สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด\n\nThe index closed at 1,420.55 points, up 0.8 percent."
+        job = self.run_job(engine="confucius4", text=text)
+        self.assertEqual((job["params"]["engine"], job["params"]["speed"]), ("confucius4", 1.0))
+        self.run_job(engine="confucius4", text=text, voice="mali-el")
 
     def test_f5_refuses_english(self):
         job = self.h.wait(self.h.submit(engine="f5", text="This text is entirely in English and the Thai voice cannot read it.")["id"], timeout=120)

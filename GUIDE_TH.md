@@ -6,8 +6,9 @@
 
 1. `brew install uv ffmpeg`
 2. ดับเบิลคลิก **`Setup HaloVoiceStudio.command`** (หรือ `./install.sh`) จะสร้างสภาพแวดล้อม Python และถามก่อนดาวน์โหลดโมเดลเสียงพูด OmniVoice (ราว 3 GB)
-3. อยากได้เพลงเพิ่ม: `./install.sh --music` (ราว 10 GB) · เสียงประกอบ: `./install.sh --sfx` (ต้องไปกดยอมรับสัญญาอนุญาตของ Stable Audio Open บน Hugging Face และรัน `hf auth login` ก่อน)
-4. เปิดโปรแกรม: ดับเบิลคลิก **`Start HaloVoiceStudio.command`** แล้วเปิด <http://127.0.0.1:8097>
+3. อยากได้เอนจินเสียงพูดตัวที่สอง Confucius4: `./install.sh --confucius4` (ราว 2.6 GB ใช้ RAM ราว 7–9 GiB ขณะสร้างเสียง)
+4. อยากได้เพลงเพิ่ม: `./install.sh --music` (ราว 10 GB) · เสียงประกอบ: `./install.sh --sfx` (ต้องไปกดยอมรับสัญญาอนุญาตของ Stable Audio Open บน Hugging Face และรัน `hf auth login` ก่อน)
+5. เปิดโปรแกรม: ดับเบิลคลิก **`Start HaloVoiceStudio.command`** แล้วเปิด <http://127.0.0.1:8097>
 
 ## เสียงพูด
 
@@ -17,6 +18,7 @@
 - **เสียงของคุณเอง**: ใส่ไฟล์ `voices/<ชื่อ>/ref_voice.wav` (เสียงพูด 2–8 วินาที โมโน) และ `ref_voice.txt` (ข้อความที่พูดในคลิป) โปรแกรมจะโคลนเสียงนั้น — โคลนเสียงเฉพาะเมื่อเจ้าของเสียงยินยอม
 - **ออกแบบเสียง**: เลือก "ออกแบบเสียง" แล้วกำหนดลักษณะ (เพศ อายุ ระดับเสียง สไตล์ สำเนียง)
 - ความเร็วเริ่มต้น 1.15 ปรับได้ 0.8–1.2
+- **เอนจิน Confucius4** (เลือกในช่อง เอนจิน หรือ `--engine confucius4`): จังหวะพูดดีกว่า แต่น้ำเสียงสู้ OmniVoice ไม่ได้ (ฟังด้วยหู) ไม่มีตัวปรับความเร็วและไม่มีออกแบบเสียง ใบอนุญาต Apache-2.0 · OmniVoice ยังเป็นค่าเริ่มต้นเสมอ
 
 ## เพลงและเสียงประกอบ
 
@@ -34,5 +36,5 @@ python3 voicestudio.py wait <id>
 
 ## ข้อควรรู้
 
-- โมเดล OmniVoice ใช้ได้เฉพาะงานส่วนตัว/ไม่เชิงพาณิชย์ (CC-BY-NC) · Stable Audio Open ต้องแสดง "Powered by Stability AI" · รายละเอียดใน `THIRD_PARTY_LICENSES.md`
+- โมเดล OmniVoice ใช้ได้เฉพาะงานส่วนตัว/ไม่เชิงพาณิชย์ (CC-BY-NC) · Confucius4 เป็น Apache-2.0 แต่ใบอนุญาตของชิ้นส่วนย่อย (vocoder, speaker encoder) ยังไม่ได้ตรวจ · Stable Audio Open ต้องแสดง "Powered by Stability AI" · รายละเอียดใน `THIRD_PARTY_LICENSES.md`
 - ห้ามใช้เสียงสังเคราะห์หลอกลวง หรือเลียนเสียงบุคคลจริงโดยไม่ได้รับอนุญาต

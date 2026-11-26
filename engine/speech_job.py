@@ -2,12 +2,13 @@
 """ONE HaloVoiceStudio speech job: text -> pieces -> a voice model -> spliced, loudness-mastered m4a.
 
 Run it with the speech env's python (pythainlp, numpy, soundfile, ffmpeg on PATH).  The voice model runs in its own worker
-process (worker_f5.py in this env, worker_omni.py in the omnivoice env), so exactly one model is in memory and it leaves RAM when the
+process (worker_f5.py in this env, worker_omni.py in the omnivoice env, worker_confucius4.py in the confucius4 env), so exactly one model is in memory and it leaves RAM when the
 job ends.  textprep.py / audio.py carry the text-preparation and audio-mastering logic.
 
     speech_job.py --text-file script.txt --name script.txt --engine omnivoice --voice default --speed 1.0 --out-dir outputs/<id>
                   --voices-dir voices --f5-dir ~/Models/AudioStudio/f5-th-v2 --omni-python <omnivoice python> --omni-dir ~/Models/AudioStudio/omnivoice
                   [--quality fast|balanced (f5)] [--design "female, young adult" --seed 7]
+                  [--c4-python <confucius4 python> --c4-model <repo id or folder of the Confucius4 MLX weights>]   (engine confucius4)
 
 stdout protocol (one line each; everything else is the log):
     [voicestudio] progress {"stage": read|plan|synth|master, "done": n, "total": n}
@@ -39,6 +40,7 @@ import textprep  # noqa: E402
 CANCEL = {"flag": False}
 PRESETS = {  # engine/quality -> (nfe, cfg, extra silent retakes)
     "f5-fast": (16, 2.0, 1), "f5-balanced": (32, 2.5, 2), "omnivoice": (32, 2.0, 1),
+    "confucius4": (0, 0.0, 1),   # no nfe / cfg / speed controls (the worker ignores them); one silent retake like OmniVoice
 }
 REF_SECONDS = (2.0, 8.0)  # F5 reference clip length accepted by F5 (and kept for OmniVoice, as the earlier pipeline did)
 DESIGN_ANCHOR = {"th": "สวัสดีครับ วันนี้เรามาคุยกันเรื่องการออมเงินกันนะครับ", "en": "Hello, today we are going to talk about saving money."}
@@ -125,7 +127,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--text-file", required=True)
     ap.add_argument("--name", default="script.txt")
-    ap.add_argument("--engine", required=True, choices=("omnivoice", "f5"))
+    ap.add_argument("--engine", required=True, choices=("omnivoice", "f5", "confucius4"))
     ap.add_argument("--quality", default="balanced", choices=("fast", "balanced"))
     ap.add_argument("--voice", default="default")
     ap.add_argument("--design", default="")
@@ -136,12 +138,17 @@ def main() -> int:
     ap.add_argument("--f5-dir", required=True)
     ap.add_argument("--omni-python", required=True)
     ap.add_argument("--omni-dir", required=True)
+    ap.add_argument("--c4-python", default="")
+    ap.add_argument("--c4-model", default="mlx-community/Confucius4-TTS-mlx-int8")
     ap.add_argument("--glossary", default="")
     args = ap.parse_args()
     started = time.monotonic()
     omni = args.engine == "omnivoice"
+    c4 = args.engine == "confucius4"
     if args.speed is None:
         args.speed = 1.15 if omni else 1.0   # owner 2026-11-21 (see server.py ENGINE_DEFAULT_SPEED)
+    if c4:
+        args.speed = 1.0                     # Confucius4 has no speed control
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     work = out_dir / "pieces"
@@ -157,7 +164,7 @@ def main() -> int:
         if not paragraphs:
             raise Refused("No speakable text was found in this file")
         thai, latin = textprep.language_mix(paragraphs)
-        if latin > thai and not omni:  # OmniVoice reads English itself (listening test 2026-11-15); F5 cannot
+        if latin > thai and args.engine == "f5":  # OmniVoice (and Confucius4) read English themselves; F5 cannot
             raise Refused("This text is mostly English: the Thai F5 voice cannot read English. Use the OmniVoice engine, or translate it to Thai first")
         warnings: list[str] = []
         if clean_counts.get("code_blocks"):
@@ -167,7 +174,7 @@ def main() -> int:
 
         design = args.design.strip() if omni else ""
         if args.design.strip() and not omni:
-            warnings.append("Voice design needs OmniVoice; the F5 engine used the chosen voice instead")
+            warnings.append(f"Voice design needs OmniVoice; the {args.engine} engine used the chosen voice instead")
         voice = None if design else resolve_voice(Path(args.voices_dir), args.voice)
 
         glossary = {}
@@ -177,12 +184,13 @@ def main() -> int:
             except (OSError, ValueError):
                 warnings.append("glossary.json could not be read and was ignored")
         say("progress", {"stage": "plan", "done": 0, "total": len(paragraphs)})
-        pieces, prep = textprep.plan_pieces(paragraphs, args.engine, glossary)
-        if not omni and prep.get("terms"):
+        # Confucius4 takes whole paragraphs like OmniVoice (its own splitter cuts at . ? ! ; :), so it shares OmniVoice's piece planning
+        pieces, prep = textprep.plan_pieces(paragraphs, "f5" if args.engine == "f5" else "omnivoice", glossary)
+        if args.engine == "f5" and prep.get("terms"):
             warnings.append(f"{prep['terms']} English word(s) were left as written: the Thai voice may mispronounce them (add them to glossary.json)")
         say("progress", {"stage": "plan", "done": len(paragraphs), "total": len(paragraphs)})
 
-        preset = PRESETS["omnivoice" if omni else f"f5-{args.quality}"]
+        preset = PRESETS[f"f5-{args.quality}" if args.engine == "f5" else args.engine]
         nfe, cfg, retries = preset
         if omni:
             worker = Worker([args.omni_python, str(HERE / "worker_omni.py"), args.omni_dir])
@@ -192,6 +200,11 @@ def main() -> int:
                                       "anchor_out": str(work / "anchor.wav"), "language": "English" if lang == "en" else None}, timeout=900)
             else:
                 loaded = worker.call({"cmd": "load", **voice}, timeout=900)
+        elif c4:
+            if not args.c4_python:
+                raise Refused("The Confucius4 engine needs --c4-python (the confucius4 uv env python)")
+            worker = Worker([args.c4_python, str(HERE / "worker_confucius4.py"), args.c4_model])
+            loaded = worker.call({"cmd": "load", **voice}, timeout=900)
         else:
             worker = Worker([sys.executable, str(HERE / "worker_f5.py"), args.f5_dir])
             loaded = worker.call({"cmd": "load", **voice}, timeout=900)
@@ -230,7 +243,7 @@ def main() -> int:
         stats = {"pieces": len(pieces), "chars": sum(len(p["text"]) for p in pieces), "silent_pieces": silent, "prep": prep,
                  "duration_sec": round(duration, 1), "elapsed_sec": round(time.monotonic() - started, 1), "loudness": loudness}
         (out_dir / "report.json").write_text(json.dumps({
-            "name": args.name, "engine": args.engine, "quality": None if omni else args.quality, "voice": args.voice if not design else None,
+            "name": args.name, "engine": args.engine, "quality": args.quality if args.engine == "f5" else None, "voice": args.voice if not design else None,
             "design": design or None, "seed": args.seed if design else None, "speed": args.speed, "nfe": nfe, "cfg": cfg, "stats": stats,
             "warnings": warnings, "clean": clean_counts, "pieces": [{"text": p["text"], "boundary": p["boundary"], "language": p["language"]} for p in pieces],
         }, ensure_ascii=False, indent=1), encoding="utf-8")
