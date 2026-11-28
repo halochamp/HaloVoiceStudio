@@ -87,9 +87,13 @@ class Worker:
                 self.proc.wait(timeout=10)
         except (OSError, subprocess.TimeoutExpired, ValueError):
             pass
-        if self.proc.poll() is None:
-            self.proc.kill()
-            self.proc.wait()
+        if self.proc.poll() is None:   # SIGTERM first so the worker can clean up after itself (Confucius4's temp folder), then SIGKILL
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
 
 
 def validate_reference(wav_path: Path, text: str) -> str | None:

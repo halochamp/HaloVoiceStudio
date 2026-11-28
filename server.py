@@ -63,9 +63,9 @@ SPEED_RANGE = (0.8, 1.2)
 MUSIC_SECONDS = (10.0, 180.0)   # ACE-Step takes 10-600 s; the cap keeps one job inside a sensible time on this Mac
 MUSIC_DEFAULT_SECONDS = 30.0
 MUSIC_CACHE_MIB = int(os.environ.get("VOICESTUDIO_ACE_CACHE_MIB", "512"))   # MLX buffer-cache cap: measured peak 28 GiB instead of 39 GiB (KNOWLEDGE.md)
-MUSIC_BITS_CHOICES = (32, 16, 8)   # model precision of ACE-Step (engine/music_job.py): 8 = float16 + 8-bit DiT, measured -6 GiB (20 s) to -7.8 GiB (180 s) at the same speed
+MUSIC_BITS_CHOICES = (32, 16, 8)   # model precision of ACE-Step (engine/music_job.py): 16 = bfloat16, 8 = bfloat16 + 8-bit DiT (float16 gave NaN with lyrics, 2026-11-27)
 MUSIC_BITS_DEFAULT = int(os.environ.get("VOICESTUDIO_ACE_BITS", "32"))
-MUSIC_ALLOW_WITH_BIG = os.environ.get("VOICESTUDIO_MUSIC_WITH_BIG") == "1"   # music peaks at ~25 GiB (LM released after planning): refuse while a big model server from VOICESTUDIO_BIG_PORTS is up unless this is set
+MUSIC_ALLOW_WITH_BIG = os.environ.get("VOICESTUDIO_MUSIC_WITH_BIG") == "1"   # music peaks at 17-22 GiB at 32 bit (engine/music_job.py, low-RAM parts): refuse while a big model server from VOICESTUDIO_BIG_PORTS is up unless this is set
 SFX_SECONDS = (1.0, 47.0)       # Stable Audio Open's own limit
 SFX_DEFAULT_SECONDS = 10.0
 SFX_STEPS = (10, 200)
@@ -103,7 +103,7 @@ ENGINES = {
                    "about": "Thai + English, clones a reference voice (2-8 s); pacing judged better than OmniVoice's but its voice judged worse (by ear, 2026-11-26); "
                             "no speed control and no voice design; the 8-12 kHz band its vocoder does not make is rebuilt",
                    "license": "Apache-2.0 (model and MLX port): commercial use allowed; the licences of its bundled BigVGAN / speaker-encoder parts are not checked yet"},
-    "acestep": {"kind": "music", "label": "ACE-Step 1.5", "about": "text to music (songs, background music)",
+    "acestep": {"kind": "music", "label": "ACE-Step 1.5", "about": "text to music (songs, background music); low-RAM parts: peak 17-22 GiB at 32 bit (30-600 s, measured 2026-11-27)",
                 "license": "MIT", "manifest": "manifest_audio.txt", "done": "DONE_audio", "status": "status_audio.json",
                 "dest": Path.home() / "Models/AudioStudio/ACE-Step-1.5", "runner": ROOT / "engine/music_job.py"},
     "sao": {"kind": "sfx", "label": "Stable Audio Open 1.0", "about": "text to sound effects and ambience, up to 47 s stereo",
@@ -321,7 +321,7 @@ def parse_music(body: dict, engine: str) -> dict:
     try:
         seed = int(body["seed"]) if body.get("seed") not in (None, "") else random.randrange(2**31)
     except (TypeError, ValueError):
-        raise BadRequest("seed must be a whole number or empty", "For example 7. The same seed and prompt give the same piece again.") from None
+        raise BadRequest("seed must be a whole number or empty", "For example 7. The language model plans differently every run, so the same seed does not repeat a piece.") from None
     if seed < 0:
         raise BadRequest("seed must not be negative", "Use 0 or a positive whole number, or leave it empty for a random one.")
     try:
@@ -330,7 +330,7 @@ def parse_music(body: dict, engine: str) -> dict:
         bits = 0
     if bits not in MUSIC_BITS_CHOICES:
         raise BadRequest(f"bits must be one of {', '.join(map(str, MUSIC_BITS_CHOICES))}",
-                         "32 = highest quality (default), 16 = float16 (about 3 GiB less RAM), 8 = float16 + 8-bit DiT (about 6-8 GiB less, same speed). 4 bit was tested and drifts too far from the original sound.")
+                         "32 = highest quality (default), 16 = bfloat16 (less RAM), 8 = bfloat16 + 8-bit DiT (least RAM, same speed). 4 bit was tested and drifts too far from the original sound.")
     name = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:MAX_NAME]
     return {"engine": engine, "text": text, "lyrics": lyrics, "seconds": round(seconds, 1), "language": language, "seed": seed, "name": name,
             "lm": str(body.get("lm", "true")).casefold() not in ("false", "0", "no"), "bits": bits}
@@ -467,7 +467,7 @@ def create_job(params: dict) -> dict:
     if ENGINES[params["engine"]]["kind"] == "music" and not MUSIC_ALLOW_WITH_BIG:
         up = big_models_up()
         if up:
-            raise BadRequest("The big language model is running; music generation needs about 25 GiB on top of it",
+            raise BadRequest("The big language model is running; music generation needs about 17-22 GiB on top of it",
                              "Close that server first (or set VOICESTUDIO_MUSIC_WITH_BIG=1 if you know it fits), then submit again. "
                              f"Running: {', '.join(':' + str(m['port']) for m in up)}.", status=409)
     job_id = f"s-{time.strftime('%Y%m%d-%H%M%S')}-{random.randrange(16**4):04x}"
@@ -529,10 +529,18 @@ def handle_line(job: dict, line: str) -> None:
             message = {"music": f"Generating the music: {done}%", "sfx": f"Generating the sound: step {done}/{total}"}.get(job["kind"], f"Reading piece {done}/{total}")
             update(job, stage="synth", pieces_done=done, pieces=total, eta_s=eta, message=message,
                    percent=round(10 + 80 * done / total, 1) if total else 10)
+        elif stage == "compose":   # music Stage 1: the language model writes the song plan (~90 s for 600 s)
+            if job.get("compose_t0") is None:
+                update(job, compose_t0=time.monotonic())
+            elapsed = time.monotonic() - job["compose_t0"]
+            eta = int(elapsed / done * (total - done)) if done and total else None
+            update(job, stage="compose", message=f"Planning the song (language model): {done}%", eta_s=eta,
+                   percent=max(job["percent"] or 0, round(5 + 5 * done / total, 1) if total else 5))
         elif stage == "master":
             update(job, stage="master", message="Mastering the loudness and encoding m4a", percent=93, eta_s=None)
         else:
-            percent = {"read": 2, "prepare": 4, "plan": 6, "resume": 8, "load": 5}.get(stage, job["percent"])
+            # never backwards: music's Stage 1 child reports "read" again, and Stage 2 reports "load" after "compose"
+            percent = max(job["percent"] or 0, {"read": 2, "prepare": 4, "plan": 6, "resume": 8, "load": 5}.get(stage, job["percent"] or 0))
             update(job, stage=stage or job["stage"], message={"read": "Reading the text", "prepare": "Preparing the text",
                    "plan": "Splitting into pieces", "resume": "Resuming a cached plan", "load": "Loading the models"}.get(stage, stage), percent=percent,
                    pieces=total or job["pieces"])

@@ -33,10 +33,13 @@ Measured facts this file works around (2026-11-26, Thai, mlx-audio 0.6.8):
 """
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
 import secrets
+import shutil
+import signal
 import sys
 import tempfile
 import traceback
@@ -161,6 +164,8 @@ class Worker:
         self.model = None
         self.ref_path: str | None = None
         self._tmp = tempfile.mkdtemp(prefix="confucius4_ref_")
+        # one folder per job used to stay in $TMPDIR for good (72 found 2026-11-28): remove it on quit, end of input or SIGTERM
+        atexit.register(shutil.rmtree, self._tmp, True)
 
     def _load_model(self) -> None:
         if self.model is not None:
@@ -219,6 +224,7 @@ class Worker:
 def main() -> int:
     channel = sys.stdout
     sys.stdout = sys.stderr                           # library prints must not corrupt the protocol channel
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))   # SystemExit runs the atexit clean-up; the default SIGTERM would skip it
     worker = Worker(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_REPO)
     for line in sys.stdin:
         line = line.strip()

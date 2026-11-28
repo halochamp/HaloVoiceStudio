@@ -9,7 +9,7 @@ and **sound effects** (Stable Audio Open 1.0). A web page at `http://127.0.0.1:8
 
 - **Speech**: OmniVoice reads Thai and English (even mixed), clones the voice of a 2-8 s reference clip, or **designs a voice** from traits (gender, age, pitch, style, accent). Thai numbers are expanded to Thai words, pauses and loudness (-16 LUFS) are handled for you, output is `.m4a`.
   A built-in default voice (an AI-generated reference clip) works out of the box. An optional second engine, **Confucius4-TTS** (Thai + English, Apache-2.0, `./install.sh --confucius4`), has better pacing but a less natural voice in our listening tests, no speed control and no voice design; it is never the default. F5-TTS-TH-V2 (Thai only) is used if you provide its files.
-- **Music**: ACE-Step 1.5, 10-180 s clips, instrumental or with lyrics (Thai lyrics work with `--language th`); `--bits 32|16|8` trades quality for RAM (19-31 GiB).
+- **Music**: ACE-Step 1.5, 10-180 s clips, instrumental or with lyrics (Thai lyrics work with `--language th`); `--bits 32|16|8` trades quality for RAM; the models load part by part and hand memory back (peak about 14-22 GiB).
 - **Sound effects**: Stable Audio Open 1.0, up to 47 s of stereo ambience and effects (8.5 GiB).
 - One job at a time, one process per job: every model leaves RAM when its job ends. The CLI prints one JSON object per command and failures carry a `hint`.
 

@@ -28,10 +28,12 @@ class Result:
 
 def generate_music(dit, llm, params, config, save_dir=None, progress=None):
     log = Path(os.environ["FAKE_ACE_LOG"])
+    if llm is not None and params.thinking:  # the LM plans first, then the DiT runs (the real one passes many more keyword arguments)
+        seeds, _ = dit.prepare_seeds(1, params.seed, config.use_random_seed)
+        llm.generate_with_stop_condition(caption=params.caption, lyrics=params.lyrics, target_duration=params.duration, seeds=seeds, progress=progress)
     data = json.loads(log.read_text(encoding="utf-8"))
-    if llm is not None and params.thinking:
-        llm.generate_with_stop_condition(caption=params.caption, lyrics=params.lyrics)  # the LM plans first, then the DiT runs
-    data["lm_loaded_at_dit"] = bool(llm is not None and llm.loaded)
+    data["lm_loaded_at_dit"] = bool(llm is not None and getattr(llm, "loaded", False))
+    data["llm_type"] = type(llm).__name__ if llm is not None else None
     data["params"] = {k: v for k, v in params.__dict__.items()}
     data["llm_given"] = llm is not None
     log.write_text(json.dumps(data), encoding="utf-8")

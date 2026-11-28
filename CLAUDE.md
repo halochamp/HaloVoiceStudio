@@ -23,7 +23,7 @@ Output: `outputs/<id>/audio.m4a` (-16 LUFS), `report.json`, `script.txt`, `run.l
 
 ## Memory (measured on a 48 GB Mac)
 
-OmniVoice worker about 3.9 GB, F5 about 2.2 GB, Confucius4 about 7-9 GiB; ACE-Step music 19-31 GiB (`--bits 32|16|8`; the language model is released after planning); Stable Audio Open 8.5 GiB.
+OmniVoice worker about 3.9 GB, F5 about 2.2 GB, Confucius4 about 7-9 GiB; ACE-Step music 14-22 GiB (`--bits 32|16|8`, bfloat16 below 32; loaded part by part: the language model plans in its own process first); Stable Audio Open 8.5 GiB.
 `VOICESTUDIO_BIG_PORTS=8085,8080` makes the server refuse music jobs while a large local model server listens there (off by default).
 
 ## Layout

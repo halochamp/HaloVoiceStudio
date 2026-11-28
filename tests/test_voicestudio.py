@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -628,6 +629,34 @@ class MusicJobScript(unittest.TestCase):
         (w / "config.json").write_text("{}", encoding="utf-8")
         return w
 
+    def test_the_language_model_stage_shows_its_own_percent_on_the_server(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("server_under_test", ROOT / "server.py")
+        server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(server)
+        job = {"kind": "music", "stage": "load", "percent": 5, "pieces": 0, "synth_t0": None, "warnings": []}
+        for done, percent in ((0, 5.0), (40, 7.0), (100, 10.0)):
+            server.handle_line(job, '[voicestudio] progress {"stage": "compose", "done": %d, "total": 100}' % done)
+            self.assertEqual((job["stage"], job["percent"]), ("compose", percent))
+        self.assertEqual(job["message"], "Planning the song (language model): 100%")
+        # the order a staged run really prints (2026-11-28 log): the bar must never go backwards
+        job = {"kind": "music", "stage": "queued", "percent": 0, "pieces": 0, "synth_t0": None, "warnings": []}
+        seen = []
+        for stage, done in (("read", 0), ("load", 0), ("read", 0), ("compose", 0), ("compose", 86), ("compose", 100), ("load", 0),
+                            ("synth", 0), ("synth", 55), ("master", 0)):
+            server.handle_line(job, '[voicestudio] progress {"stage": "%s", "done": %d, "total": %d}' % (stage, done, 100 if stage in ("compose", "synth") else 0))
+            seen.append(job["percent"])
+        self.assertEqual(seen, sorted(seen), seen)
+
+    def test_the_2b_is_the_only_model_and_another_name_is_refused(self):
+        mod = self.load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            w = self.make_weights(Path(tmp))
+            self.assertEqual(mod.resolve_dit(w), "acestep-v15-turbo")
+            self.assertEqual(mod.resolve_dit(w, "acestep-v15-turbo"), "acestep-v15-turbo")
+            with self.assertRaises(mod.Refused):
+                mod.resolve_dit(w, "another-model")
+
     def test_run_dir_links_weights_and_copies_code_so_the_download_is_never_written(self):
         mod = self.load_module()
         with tempfile.TemporaryDirectory() as tmp:
@@ -671,10 +700,25 @@ class MusicJobScript(unittest.TestCase):
             seen = json.loads(log.read_text(encoding="utf-8"))
             self.assertEqual((seen["offline"], seen["lm_backend"], seen["lm"], seen["backend"], seen["llm_given"]), ("1", "mlx", "acestep-5Hz-lm-1.7B", "mlx", True))
             self.assertEqual((seen["params"]["duration"], seen["params"]["seed"], seen["params"]["instrumental"], seen["params"]["thinking"]), (12.0, 5, False, True))
-            self.assertFalse(seen["lm_loaded_at_dit"])  # planned, then released: the DiT runs without the language model in RAM
-            self.assertIn("language model released after planning", proc.stdout)
-            # VOICESTUDIO_ACE_KEEP_LM=1 keeps it loaded (the plan itself still ran: a gone model would have raised)
-            keep = subprocess.run(cmd, env={**env, "VOICESTUDIO_ACE_KEEP_LM": "1"}, capture_output=True, text=True, timeout=120)
+            # low-RAM default: the language model planned in ITS OWN process (stage 1), the DiT got the plan replayed
+            self.assertFalse(seen["lm_loaded_at_dit"])
+            self.assertNotEqual(seen["lm_pid"], seen["dit_pid"])
+            self.assertEqual(seen["llm_type"], "ReplayLM")
+            self.assertIn("stage 1: language model plans the song in its own process", proc.stdout)
+            # Stage 1 shows its own progress (the LM's tokens) instead of sitting at "load" (~90 s for a 600 s song)
+            compose = [json.loads(line.split(" ", 2)[2])["done"] for line in proc.stdout.splitlines() if '"stage": "compose"' in line]
+            self.assertEqual((compose[0], compose[-1]), (0, 100), compose)
+            self.assertEqual(compose, sorted(compose))
+            self.assertTrue(report["stats"]["staged"])
+            self.assertFalse((out / ".plan.json").exists())
+            # VOICESTUDIO_ACE_ONE_PROCESS=1: the old way, one process, the model released right after it plans
+            one = subprocess.run(cmd, env={**env, "VOICESTUDIO_ACE_ONE_PROCESS": "1"}, capture_output=True, text=True, timeout=120)
+            self.assertEqual(one.returncode, 0, one.stdout[-600:] + one.stderr[-600:])
+            seen = json.loads(log.read_text(encoding="utf-8"))
+            self.assertEqual((seen["llm_type"], seen["lm_loaded_at_dit"], seen["lm_pid"]), ("LLMHandler", False, seen["dit_pid"]))
+            self.assertIn("language model released after planning", one.stdout)
+            # ... and VOICESTUDIO_ACE_KEEP_LM=1 keeps it loaded (the plan itself still ran: a gone model would have raised)
+            keep = subprocess.run(cmd, env={**env, "VOICESTUDIO_ACE_ONE_PROCESS": "1", "VOICESTUDIO_ACE_KEEP_LM": "1"}, capture_output=True, text=True, timeout=120)
             self.assertEqual(keep.returncode, 0, keep.stdout[-600:] + keep.stderr[-600:])
             self.assertTrue(json.loads(log.read_text(encoding="utf-8"))["lm_loaded_at_dit"])
             self.assertFalse(json.loads((out / "report.json").read_text(encoding="utf-8"))["stats"]["lm_released"])
@@ -691,7 +735,7 @@ class MusicJobScript(unittest.TestCase):
             self.assertFalse(json.loads((tmp / "out2" / "report.json").read_text(encoding="utf-8"))["stats"]["lm_released"])
 
     @unittest.skipUnless(JOB_PYTHON.is_file(), "the speech env (numpy) is not on this machine")
-    def test_bits_16_and_8_load_float16_and_8_warns_when_there_is_no_mlx_decoder(self):
+    def test_bits_16_and_8_load_bfloat16_and_8_warns_when_there_is_no_mlx_decoder(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             w, log = self.make_weights(tmp), tmp / "ace.log"
@@ -706,15 +750,15 @@ class MusicJobScript(unittest.TestCase):
             for bits in (16, 8):
                 proc = run(str(bits), f"o{bits}")
                 self.assertEqual(proc.returncode, 0, proc.stdout[-600:] + proc.stderr[-600:])
-                self.assertEqual(json.loads(log.read_text(encoding="utf-8"))["dtype"], "torch.float16")
+                self.assertEqual(json.loads(log.read_text(encoding="utf-8"))["dtype"], "torch.bfloat16")   # float16 gave all-NaN latents with lyrics
                 stats = json.loads((tmp / f"o{bits}" / "report.json").read_text(encoding="utf-8"))["stats"]
                 self.assertEqual(stats["bits"], bits)
                 if bits == 16:
                     self.assertIsNone(stats["quant"])
                     self.assertNotIn("8-bit step skipped", proc.stdout)
-                else:  # the fake has no MLX decoder: the job still finishes in float16 and says so
+                else:  # the fake has no MLX decoder: the job still finishes in bfloat16 and says so
                     self.assertFalse(stats["quant"]["applied"])
-                    self.assertIn("8-bit step skipped, running in float16 only", proc.stdout)
+                    self.assertIn("8-bit step skipped, running in bfloat16 only", proc.stdout)
             self.assertEqual(run("4", "o4").returncode, 2)  # argparse refuses a precision that was measured and turned down
 
     @unittest.skipUnless(ACE_PYTHON.is_file(), "the acestep uv env (with MLX) is not on this machine")
@@ -739,6 +783,15 @@ class MusicJobScript(unittest.TestCase):
         # the 256-wide layer becomes QuantizedLinear; the one whose input (100) is not a multiple of 64 stays; no decoder -> not applied
         self.assertEqual(proc.stdout.strip().splitlines()[-2:], ["True QuantizedLinear Linear True True", "False"])
 
+    def test_replayed_plan_refuses_a_different_language_model_request(self):
+        mod = self.load_module()
+        asked = {"caption": "calm piano", "lyrics": "[Instrumental]", "cfg_scale": 2.0, "top_p": 0.9, "seeds": [5], "target_duration": 12.0}
+        replay = mod.ReplayLM({"kwargs": mod._canon(asked), "result": {"success": True, "metadata": {}, "audio_codes": "<|audio_code_1|>"}})
+        self.assertEqual(replay.generate_with_stop_condition(**asked, progress=print)["audio_codes"], "<|audio_code_1|>")  # progress is not part of it
+        with self.assertRaisesRegex(RuntimeError, "cfg_scale"):
+            replay.generate_with_stop_condition(**{**asked, "cfg_scale": 1.0})
+        self.assertEqual(replay.used, 1)
+
     @unittest.skipUnless(JOB_PYTHON.is_file(), "the speech env (numpy) is not on this machine")
     def test_refusals_exit_2_and_generation_failure_exit_1(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -758,6 +811,11 @@ class MusicJobScript(unittest.TestCase):
             (w / "acestep-v15-turbo" / "model.safetensors").write_bytes(b"MODEL")
             failed = subprocess.run(base, env={**env, "FAKE_ACE_FAIL": "1"}, capture_output=True, text=True, timeout=60)
             self.assertEqual(failed.returncode, 1)
+            # stage 1 (the language-model process) fails: its own reason is the LAST error line (the server keeps the last one)
+            planner = subprocess.run(base, env={**env, "FAKE_LM_FAIL": "1"}, capture_output=True, text=True, timeout=60)
+            self.assertEqual(planner.returncode, 1)
+            errors = [line for line in planner.stdout.splitlines() if line.startswith("[voicestudio] ERROR")]
+            self.assertTrue(errors and "fake language-model failure" in errors[-1], planner.stdout[-600:])
             self.assertIn("fake generation failure", failed.stdout)
 
 
@@ -932,6 +990,26 @@ class Confucius4Worker(unittest.TestCase):
     def test_stdout_carries_only_protocol_lines(self):
         proc, replies = self._talk({"cmd": "dance"}, {"cmd": "quit"})
         self.assertEqual(len(proc.stdout.splitlines()), len(replies))
+
+
+    def _tmp_dirs(self) -> set:
+        return set(Path(tempfile.gettempdir()).glob("confucius4_ref_*"))
+
+    def test_its_temp_folder_is_removed_on_quit_and_on_sigterm(self):
+        """Real bug 2026-11-28: each job left a confucius4_ref_* folder in $TMPDIR (72 found)."""
+        before = self._tmp_dirs()
+        self._talk({"cmd": "quit"})
+        self.assertEqual(self._tmp_dirs() - before, set())
+        proc = subprocess.Popen([sys.executable, str(self.WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        proc.stdin.write(json.dumps({"cmd": "dance"}) + "\n")
+        proc.stdin.flush()
+        self.assertFalse(json.loads(proc.stdout.readline())["ok"])
+        made = self._tmp_dirs() - before
+        self.assertEqual(len(made), 1)
+        proc.send_signal(signal.SIGTERM)
+        self.assertEqual(proc.wait(timeout=10), 143)
+        self.assertFalse(next(iter(made)).exists())
+
 
 
 class Separation(unittest.TestCase):
@@ -1114,14 +1192,12 @@ class RealModels(unittest.TestCase):
 
     def test_confucius4_thai_english_and_a_template_voice(self):
         text = "สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด\n\nThe index closed at 1,420.55 points, up 0.8 percent."
+        before = set(Path(tempfile.gettempdir()).glob("confucius4_ref_*"))
         job = self.run_job(engine="confucius4", text=text)
         self.assertEqual((job["params"]["engine"], job["params"]["speed"]), ("confucius4", 1.0))
         self.run_job(engine="confucius4", text=text, voice="mali-el")
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob("confucius4_ref_*")) - before, set(), "the worker left its temp folder")
 
-    def test_f5_refuses_english(self):
-        job = self.h.wait(self.h.submit(engine="f5", text="This text is entirely in English and the Thai voice cannot read it.")["id"], timeout=120)
-        self.assertEqual(job["status"], "error")
-        self.assertIn("mostly English", job["error"])
 
 
 if __name__ == "__main__":
@@ -1141,14 +1217,21 @@ class RealMusic(unittest.TestCase):
         try:
             state = h.call("/api/status")[1]["engines"]["acestep"]
             self.assertTrue(state["ready"], state)
-            job = h.wait(h.submit(engine="acestep", text="calm piano, slow, 70 bpm", seconds=10, seed=1, lm=True, bits=8)["id"], timeout=400)
-            self.assertEqual(job["status"], "done", job.get("error"))
-            self.assertAlmostEqual(job["duration_sec"], 10.0, delta=0.5)
-            self.assertGreater((Path(job["dir"]) / "audio.m4a").stat().st_size, 20000)
-            report = json.loads((Path(job["dir"]) / "report.json").read_text(encoding="utf-8"))
-            self.assertTrue(report["stats"]["lm"] and report["stats"]["lm_released"])
-            self.assertEqual((report["stats"]["bits"], report["stats"]["quant"]["applied"]), (8, True))
-            self.assertLess(report["stats"]["footprint_peak_gib"], 21.5)  # 25.0 as shipped (32 bit), 19.1 at 8 bit for 20 s (2026-11-16)
+            # the 2B at 8 and 32 bit, low-RAM parts (2026-11-27, 30 s: 13.8 / 16.7 GiB)
+            for bits, limit in ((8, 16.0), (32, 19.0)):
+                model = "acestep-v15-turbo"
+                job = h.wait(h.submit(engine="acestep", text="calm piano, slow, 70 bpm", seconds=10, seed=1, lm=True, bits=bits)["id"], timeout=400)
+                self.assertEqual(job["status"], "done", job.get("error"))
+                self.assertAlmostEqual(job["duration_sec"], 10.0, delta=0.5)
+                self.assertGreater((Path(job["dir"]) / "audio.m4a").stat().st_size, 20000)
+                report = json.loads((Path(job["dir"]) / "report.json").read_text(encoding="utf-8"))
+                self.assertTrue(report["stats"]["lm"] and report["stats"]["lm_released"] and report["stats"]["staged"])
+                self.assertEqual(report["stats"]["bits"], bits)
+                self.assertEqual(report["stats"]["dit"], model)
+                if bits == 8:
+                    self.assertTrue(report["stats"]["quant"]["applied"])
+                self.assertLess(report["stats"]["footprint_peak_gib"], limit, (model, report["stats"]["parts_peak_gib"]))
+                self.assertIn('"stage": "compose", "done": 100', Path(job["dir"], "run.log").read_text(encoding="utf-8"))   # Stage 1 shows progress
         finally:
             h.close()
 

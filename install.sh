@@ -36,7 +36,7 @@ echo "=== [1/5] checking the system ==="
 [ "$(uname -m)" = "arm64" ] || { echo "[error] Apple Silicon is required; this Mac is $(uname -m)."; exit 1; }
 RAM_GB=$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))
 echo "macOS on Apple Silicon, ${RAM_GB} GB RAM - OK"
-[ "$MUSIC" = "0" ] || [ "$RAM_GB" -ge 32 ] || echo "[warn] ACE-Step music needs about 19-31 GiB while a job runs (use --bits 8 on smaller Macs)."
+[ "$MUSIC" = "0" ] || [ "$RAM_GB" -ge 32 ] || echo "[warn] ACE-Step music needs about 14-22 GiB while a job runs (use --bits 8 on smaller Macs)."
 command -v uv >/dev/null 2>&1 || { echo "[error] uv is required to make the environments:  brew install uv"; exit 1; }
 command -v ffmpeg >/dev/null 2>&1 || echo "[warn] ffmpeg not found: speech/music mastering to .m4a needs it:  brew install ffmpeg"
 

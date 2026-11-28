@@ -44,7 +44,7 @@ USAGE = """Usage (python3 voicestudio.py):
                                                check this before `say`, e.g. "ๆ" -> repeated word and digits -> Thai words for OmniVoice
   music "prompt" [--seconds 10-180] [--lyrics TEXT | --lyrics-file F] [--language en|th|..] [--seed N] [--fast] [--bits 32|16|8] [--name L] [--no-wait] [--out F.m4a]
                                                ACE-Step 1.5 (prompt in English works best; --fast skips the language model: less RAM/time, plainer plan;
-                                               --bits 32 = highest quality, the default; 16 = float16: ~3 GiB less RAM; 8 = float16 + 8-bit DiT: ~6-8 GiB less RAM at the same speed, a little different sound)
+                                               --bits 32 = highest quality, the default; 16 = bfloat16: less RAM; 8 = bfloat16 + 8-bit DiT (30 s: 13.8 vs 16.7 GiB) at the same speed, a little different sound)
   sfx "prompt" [--seconds 1-47] [--steps 10-200] [--negative TEXT] [--seed N] [--name L] [--no-wait] [--out F.m4a]
                                                sound effects / ambience (Stable Audio Open 1.0, English prompts, 100 steps take ~27 s whatever the length, 47 s max).
                                                Licence: Stability AI Community License; when you show or share the result, display "Powered by Stability AI"
@@ -273,7 +273,7 @@ def main() -> None:
         if args.cmd == "sfx" and (args.lyrics or args.lyrics_file or args.language or args.fast or args.bits):
             fail("sfx takes --seconds, --steps, --negative, --seed, --name only")
         if args.bits is not None and args.bits not in (32, 16, 8):
-            fail("--bits must be 32, 16 or 8 (32 = as shipped, 16 = float16, 8 = float16 + 8-bit DiT; 4 bit sounds too different)")
+            fail("--bits must be 32, 16 or 8 (32 = as shipped, 16 = bfloat16, 8 = bfloat16 + 8-bit DiT; 4 bit sounds too different)")
         if args.cmd == "music" and (args.steps or args.negative):
             fail("music does not take --steps / --negative (ACE-Step turbo always uses 8 steps)")
         for key, value in (("seconds", args.seconds), ("lyrics", lyrics), ("language", args.language), ("seed", args.seed), ("name", args.name),
