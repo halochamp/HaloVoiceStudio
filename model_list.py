@@ -59,7 +59,7 @@ def drama3(edition: str, title: str, about: str, ram: float) -> dict:
 # The editions that audio.cpp v0.9.7 reads on a Mac. Pro and AnyGPU hold ggml type 45 (Q2_LF) and need their maker's own Windows build.
 MODELS = [
     drama3("max", "Drama-3 Thai Max", "เสียงพูดไทย/อังกฤษ คุณภาพสูงสุด", 13),
-    drama3("turbo", "Drama-3 Thai Turbo", "เสียงพูดไทย/อังกฤษ รุ่นเล็ก ใช้ RAM ราวครึ่งหนึ่งของ Max", 7),
+    drama3("turbo", "Drama-3 Thai Turbo", "เสียงพูดไทย/อังกฤษ รุ่นเล็ก ใช้ RAM ราวครึ่งหนึ่งของ Max งานที่มีจำนวนเงินใช้ Max แม่นกว่า", 7),
     {"id": "omnivoice", "title": "OmniVoice", "about": "เสียงพูดไทย/อังกฤษ ปรับความเร็วได้ และออกแบบเสียงใหม่จากคำบรรยายได้", "ram_gib": 5,
      "parts": ["env-speech", "env-omnivoice", "omnivoice"], "where": "~/Models/AudioStudio/omnivoice",
      "license": "CC-BY-NC 4.0: ห้ามใช้เชิงพาณิชย์", "license_url": "https://huggingface.co/k2-fsa/OmniVoice"},
