@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import shlex
 from pathlib import Path
 import shlex
 import shutil
@@ -16,6 +17,7 @@ import signal
 import socket
 import subprocess
 import sys
+import importlib.util
 import tempfile
 import time
 import unittest
@@ -48,6 +50,19 @@ def make_voice(root: Path, voice_id: str, label: str = "", license_note: str = "
         (folder / "voice.json").write_text(json.dumps({"label": label, "gender": "female", "license": license_note}, ensure_ascii=False), encoding="utf-8")
 
 
+# The server ends when this test run is gone, however it ended: 59 servers of one day's stopped runs stayed until 2026-12-25.
+WITH_PARENT = """
+import os, runpy, sys, threading, time
+def watch(parent=os.getppid()):
+    while os.getppid() == parent: time.sleep(1)
+    os._exit(0)
+threading.Thread(target=watch, daemon=True).start()
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 class Harness:
     """One server process per test class, fake runner, temp outputs / voices / watchdog."""
 
@@ -61,7 +76,7 @@ class Harness:
         (self.voices / "BAD ID").mkdir()  # not a valid id: must not be listed
         (self.voices / "nowav").mkdir()    # no clip: must not be listed
         self.env = {**os.environ, "VOICESTUDIO_PORT": str(self.port), "VOICESTUDIO_OUT": str(self.tmp / "outputs"),
-                    "VOICESTUDIO_VOICES": str(self.voices), "VOICESTUDIO_GLOSSARY": str(self.tmp / "glossary.json"),
+                    "VOICESTUDIO_VOICES": str(self.voices),
                     "VOICESTUDIO_WATCHDOG": str(self.watchdog), "VOICESTUDIO_RUNNER": shlex.join([sys.executable, str(FAKE)]),
                     "VOICESTUDIO_SKIP_READY": "1", "VOICESTUDIO_BIG_PORTS": "1", "FAKE_MODE": mode, **(extra_env or {})}
         self.proc: subprocess.Popen | None = None
@@ -71,13 +86,14 @@ class Harness:
         return f"http://127.0.0.1:{self.port}"
 
     def start(self) -> None:
-        self.proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.proc = subprocess.Popen([sys.executable, "-c", WITH_PARENT, str(ROOT / "server.py")], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(60):
             try:
                 socket.create_connection(("127.0.0.1", self.port), timeout=0.2).close()
                 return
             except OSError:
                 time.sleep(0.1)
+        self.stop()  # setUp fails now, and then nobody else stops it
         raise RuntimeError("server did not start")
 
     def stop(self) -> None:
@@ -117,6 +133,49 @@ class Harness:
         return json.loads((Path(job["dir"]) / "args.json").read_text(encoding="utf-8"))
 
 
+class IdleExit(unittest.TestCase):
+    """No server stays for more than 24 hours without use."""
+
+    def gone(self, server, seconds: float) -> bool:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if server.proc.poll() is not None:
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_ends_by_itself_although_its_status_is_asked(self):
+        server = Harness(extra_env={"HALO_SERVER_IDLE_HOURS": str(2 / 3600)})
+        self.addCleanup(server.close)
+        server.start()
+        for _ in range(5):
+            server.call("/api/status")
+            time.sleep(0.2)
+        self.assertTrue(self.gone(server, 6))
+        self.assertEqual(server.proc.returncode, 0)
+
+    def test_a_running_job_keeps_it(self):
+        server = Harness("slow", extra_env={"HALO_SERVER_IDLE_HOURS": str(1 / 3600)})
+        self.addCleanup(server.close)
+        server.start()
+        job = server.submit(text="ทดสอบ")
+        time.sleep(3)  # three times the limit, with nobody asking for anything
+        self.assertIsNone(server.proc.poll())
+        self.assertIn(server.call(f"/api/jobs/{job['id']}")[1]["job"]["status"], ("queued", "running"))
+        server.call(f"/api/jobs/{job['id']}/cancel", {})
+        self.assertTrue(self.gone(server, 8))
+
+    def test_orders_keep_it(self):
+        server = Harness(extra_env={"HALO_SERVER_IDLE_HOURS": str(2 / 3600)})
+        self.addCleanup(server.close)
+        server.start()
+        for _ in range(6):  # 4.8 s of use, more than twice the limit
+            server.call("/api/nothing", {})
+            time.sleep(0.8)
+            self.assertIsNone(server.proc.poll())
+        self.assertTrue(self.gone(server, 6))
+
+
 class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -130,13 +189,13 @@ class ServerTests(unittest.TestCase):
     def test_status_engines(self):
         status = self.h.call("/api/status")[1]
         self.assertTrue(status["ready"])
-        for eid in ("omnivoice", "f5"):
+        for eid in ("drama3", "omnivoice"):
             self.assertTrue(status["engines"][eid]["ready"], eid)
         self.assertIn("CC-BY-NC", status["engines"]["omnivoice"]["license"])
         for eid in ("acestep", "sao"):
             self.assertFalse(status["engines"][eid]["ready"])
-            self.assertEqual(status["engines"][eid]["reason"], "weights_downloading")
-        self.assertEqual(status["defaults"]["engine"], "omnivoice")
+            self.assertEqual(status["engines"][eid]["reason"], "model_not_installed")
+        self.assertEqual(status["defaults"]["engine"], "drama3")
 
     def test_voices_list_only_valid(self):
         voices = self.h.call("/api/voices")[1]["voices"]
@@ -144,45 +203,42 @@ class ServerTests(unittest.TestCase):
         self.assertIn("personal use", voices[1]["note"])
 
     def test_default_speed_is_per_engine_and_an_explicit_speed_wins(self):
-        # owner 2026-11-21: OmniVoice reads at 1.15 unless told otherwise; F5 was never judged at another speed
-        omni = self.h.wait(self.h.submit(text="สวัสดี")["id"])
+        # OmniVoice reads at 1.15 unless told otherwise; Drama-3 reads at 1.0
+        drama3 = self.h.wait(self.h.submit(text="สวัสดี")["id"])
+        self.assertEqual(self.h.args_of(drama3)["speed"], "1.0")
+        omni = self.h.wait(self.h.submit(text="สวัสดี", engine="omnivoice")["id"])
         self.assertEqual(self.h.args_of(omni)["speed"], "1.15")
-        f5 = self.h.wait(self.h.submit(text="ไทย", engine="f5")["id"])
-        self.assertEqual(self.h.args_of(f5)["speed"], "1.0")
-        chosen = self.h.wait(self.h.submit(text="สวัสดี", speed=1.0)["id"])
+        chosen = self.h.wait(self.h.submit(text="สวัสดี", engine="omnivoice", speed=1.0)["id"])
         self.assertEqual(self.h.args_of(chosen)["speed"], "1.0")
-        empty = self.h.wait(self.h.submit(text="สวัสดี", speed="")["id"])
+        empty = self.h.wait(self.h.submit(text="สวัสดี", engine="omnivoice", speed="")["id"])
         self.assertEqual(self.h.args_of(empty)["speed"], "1.15")
 
     def test_say_omnivoice_done_and_args(self):
-        job = self.h.wait(self.h.submit(text="สวัสดี 123", voice="mali-el", speed=1.1, name="a b")["id"])
+        job = self.h.wait(self.h.submit(text="สวัสดี 123", engine="omnivoice", voice="mali-el", speed=1.1, name="a b")["id"])
         self.assertEqual(job["status"], "done", job)
         self.assertEqual(job["files"]["audio"], "audio.m4a")
         self.assertEqual(job["duration_sec"], 1.5)
         self.assertIn("fake warning", job["warnings"])
         a = self.h.args_of(job)
-        self.assertEqual((a["engine"], a["voice"], a["speed"], a["name"], a["design"], a["quality"]), ("omnivoice", "mali-el", "1.1", "a b.txt", None, None))
+        self.assertEqual((a["engine"], a["voice"], a["speed"], a["name"], a["design"]), ("omnivoice", "mali-el", "1.1", "a b.txt", None))
         self.assertEqual(Path(job["dir"], "script.txt").read_text(encoding="utf-8"), "สวัสดี 123")
-        self.assertEqual(job["params"]["quality"], None)
 
-    def test_f5_quality(self):
-        fast = self.h.wait(self.h.submit(text="ไทย", engine="f5", quality="fast")["id"])
-        self.assertEqual((self.h.args_of(fast)["engine"], self.h.args_of(fast)["quality"]), ("f5", "fast"))
-        default = self.h.wait(self.h.submit(text="ไทย", engine="f5")["id"])
-        self.assertEqual(self.h.args_of(default)["quality"], "balanced")
-        omni = self.h.wait(self.h.submit(text="hello", quality="fast")["id"])
-        self.assertIsNone(self.h.args_of(omni)["quality"])  # OmniVoice has one setting
+    def test_f5_is_gone(self):
+        self.assertNotIn("f5", self.h.call("/api/status")[1]["engines"])
+        code, resp = self.h.call("/api/jobs", {"text": "ไทย", "engine": "f5"})
+        self.assertEqual(code, 400)
+        self.assertIn("Unknown engine", json.dumps(resp))
 
     def test_design_job_args_and_validation(self):
-        job = self.h.wait(self.h.submit(text="เสียงใหม่", design="Female, Young Adult, low pitch", seed=7)["id"])
+        job = self.h.wait(self.h.submit(text="เสียงใหม่", engine="omnivoice", design="Female, Young Adult, low pitch", seed=7)["id"])
         a = self.h.args_of(job)
         self.assertEqual((a["design"], a["seed"]), ("female, young adult, low pitch", "7"))
         self.assertEqual((job["params"]["design"], job["params"]["seed"]), ("female, young adult, low pitch", 7))
-        random_seed = self.h.wait(self.h.submit(text="x", design="male")["id"])
+        random_seed = self.h.wait(self.h.submit(text="x", engine="omnivoice", design="male")["id"])
         self.assertTrue(random_seed["params"]["seed"] >= 0)
-        for body, expect in [({"design": "female, male"}, "Two gender traits"), ({"design": "robot"}, "Unknown voice trait"),
-                             ({"design": "female", "engine": "f5"}, "needs the OmniVoice engine"), ({"design": "male", "seed": -1}, "must not be negative"),
-                             ({"design": "male", "seed": "abc"}, "whole number")]:
+        for body, expect in [({"engine": "omnivoice", "design": "female, male"}, "Two gender traits"), ({"engine": "omnivoice", "design": "robot"}, "Unknown voice trait"),
+                             ({"design": "female", "engine": "drama3"}, "needs the OmniVoice engine"), ({"engine": "omnivoice", "design": "male", "seed": -1}, "must not be negative"),
+                             ({"engine": "omnivoice", "design": "male", "seed": "abc"}, "whole number")]:
             status, resp = self.h.call("/api/jobs", {"text": "x", **body})
             self.assertEqual(status, 400, body)
             self.assertIn(expect, resp["error"], body)
@@ -191,37 +247,31 @@ class ServerTests(unittest.TestCase):
         self.assertIsNone(no_design["params"]["design"])
         self.assertNotIn("--design", Path(no_design["dir"], "args.json").read_text())
 
-    def test_confucius4_engine_args_speed_and_refusals(self):
+    def test_keep_pieces_reaches_the_job_only_when_asked(self):
+        kept = self.h.wait(self.h.submit(text="x", keep_pieces=True)["id"])
+        self.assertTrue(kept["params"]["keep_pieces"] and self.h.args_of(kept)["keep_pieces"])
+        plain = self.h.wait(self.h.submit(text="x")["id"])
+        self.assertFalse(plain["params"]["keep_pieces"] or self.h.args_of(plain)["keep_pieces"])
+
+    def test_drama3_is_the_default_and_a_removed_engine_is_refused(self):
         status = self.h.call("/api/status")[1]
-        self.assertTrue(status["engines"]["confucius4"]["ready"])
-        self.assertIn("Apache-2.0", status["engines"]["confucius4"]["license"])
-        self.assertEqual(status["defaults"]["engine"], "omnivoice", "OmniVoice stays the default")
-        job = self.h.wait(self.h.submit(text="สวัสดี", engine="confucius4", speed=0.9, quality="fast")["id"])
-        self.assertEqual(job["status"], "done", job)
-        a = self.h.args_of(job)
-        self.assertEqual((a["engine"], a["speed"], a["quality"], a["design"]), ("confucius4", "1.0", None, None), "no speed control, no F5 quality")
-        self.assertTrue(a["c4_python"].endswith("confucius4/bin/python"))
-        self.assertEqual(a["c4_model"], "mlx-community/Confucius4-TTS-mlx-int8")
-        self.assertEqual((job["params"]["speed"], job["params"]["quality"]), (1.0, None))
-        code, resp = self.h.call("/api/jobs", {"text": "x", "engine": "confucius4", "design": "female"})
-        self.assertEqual(code, 400)
-        self.assertIn("needs the OmniVoice engine", resp["error"])
-        self.assertEqual(self.h.call("/api/jobs", {"text": "x", "engine": "confucius4", "speed": 5})[0], 400, "an out-of-range speed is still refused")
-        english = self.h.wait(self.h.submit(text="Hello there, this is English.", engine="confucius4")["id"])
-        self.assertEqual(english["status"], "done", "unlike F5, Confucius4 reads English")
+        self.assertEqual(status["defaults"]["engine"], "drama3", "Drama-3 Thai Max is the default")
+        self.assertNotIn("confucius4", status["engines"])
+        code, _ = self.h.call("/api/jobs", {"text": "x", "engine": "confucius4"})
+        self.assertEqual(code, 400, "a removed engine is refused, not run")
 
     def test_status_exposes_design_traits_and_estimates(self):
         done = self.h.wait(self.h.submit(text="ข้อความยาวพอสมควรสำหรับประมาณเวลา")["id"])
         self.assertEqual(done["status"], "done")
         status = self.h.call("/api/status")[1]
         self.assertIn("female", status["design_traits"]["gender"])
-        self.assertIn("omnivoice", status["estimates"])
+        self.assertIn("drama3", status["estimates"])
         self.assertGreater(status["estimates"]["omnivoice"]["seconds_per_char"], 0)
 
     def test_validation(self):
         bad = [({"text": ""}, "required"), ({"text": "   "}, "required"), ({"text": "x", "voice": "nobody"}, "Unknown voice"),
                ({"text": "x", "speed": 2}, "speed must be between"), ({"text": "x", "speed": "fast"}, "speed must be a number"),
-               ({"text": "x", "engine": "zzz"}, "Unknown engine"), ({"text": "x", "quality": "ultra"}, "quality must be"),
+               ({"text": "x", "engine": "zzz"}, "Unknown engine"),
                ({"text": "ก" * 30001}, "longer than")]
         for body, expect in bad:
             status, resp = self.h.call("/api/jobs", body)
@@ -235,7 +285,7 @@ class ServerTests(unittest.TestCase):
             status, resp = self.h.call("/api/jobs", {"engine": engine, "text": "rain"})
             self.assertEqual(status, 503)
             self.assertIn("not ready", resp["error"])
-            self.assertIn("downloading", resp["hint"])
+            self.assertIn("models download ", resp["hint"])
 
     def test_files_and_range_and_traversal(self):
         job = self.h.wait(self.h.submit(text="range test")["id"])
@@ -260,6 +310,27 @@ class ServerTests(unittest.TestCase):
             self.assertIn(needle, page)
 
 
+class RemovedEngine(unittest.TestCase):
+    def test_old_jobs_of_a_removed_engine_do_not_break_the_status(self):
+        """Confucius4 and F5 are gone, their jobs are still on disk: the status answered KeyError and the app knew nothing."""
+        h = Harness()
+        try:
+            h.start()
+            job = h.wait(h.submit(text="ทดสอบ")["id"])
+            h.stop()
+            for record in (h.tmp / "outputs").rglob("job.json"):
+                old = json.loads(record.read_text(encoding="utf-8"))
+                old["params"]["engine"], old["elapsed_sec"] = "confucius4", 12.0
+                record.write_text(json.dumps(old), encoding="utf-8")
+            h.start()
+            code, status = h.call("/api/status")
+            self.assertEqual((code, status["ok"]), (200, True))
+            self.assertNotIn("confucius4", status["estimates"])
+            self.assertEqual([j["id"] for j in h.call("/api/jobs")[1]["jobs"]], [job["id"]])     # still listed
+        finally:
+            h.close()
+
+
 class FailureModes(unittest.TestCase):
     def run_mode(self, mode: str, **body):
         h = Harness(mode)
@@ -270,9 +341,9 @@ class FailureModes(unittest.TestCase):
             h.close()
 
     def test_refused_reason_surfaces(self):
-        job = self.run_mode("refuse", engine="f5")
+        job = self.run_mode("refuse", engine="omnivoice")
         self.assertEqual(job["status"], "error")
-        self.assertIn("mostly English", job["error"])
+        self.assertIn("cannot read the text", job["error"])
         self.assertEqual(job["returncode"], 2)
 
     def test_crash_keeps_exit_code_and_log(self):
@@ -321,74 +392,34 @@ class EngineReadiness(unittest.TestCase):
         weights.mkdir()
         (weights / "a.bin").write_bytes(b"1234")
         (h.watchdog / "manifest_sao.txt").write_text(f"repo|a.bin|4|-|{weights / 'a.bin'}\n", encoding="utf-8")
-        (h.watchdog / "status_sao.json").write_text(json.dumps({"state": "downloading", "done_bytes": 2, "total_bytes": 4}), encoding="utf-8")
         h.start()
         try:
-            sao = h.call("/api/status")[1]["engines"]["sao"]
-            self.assertEqual(sao["reason"], "weights_downloading")  # files complete but no DONE marker yet
-            self.assertEqual(sao["download"]["percent"], 50.0)
-            (h.watchdog / "DONE_sao").write_text("x")
             sao = h.call("/api/status")[1]["engines"]["sao"]
             self.assertEqual(sao["reason"], "engine_files_missing")  # weights complete but the sao env python is not there: refused with the path, never faked
             self.assertIn("/nonexistent/sao-python", sao["hint"])
             self.assertFalse(sao["ready"])
-            (weights / "a.bin").write_bytes(b"12")  # a truncated file must not count even with the marker
-            self.assertEqual(h.call("/api/status")[1]["engines"]["sao"]["reason"], "weights_downloading")
+            (weights / "a.bin").write_bytes(b"12")  # a truncated file must not count
+            self.assertEqual(h.call("/api/status")[1]["engines"]["sao"]["reason"], "model_not_installed")
         finally:
             h.close()
 
     def test_speech_engine_not_ready_when_files_missing(self):
         nope = Path(tempfile.gettempdir()) / "nope-voicestudio"
-        h = Harness(extra_env={"VOICESTUDIO_SKIP_READY": "0", "VOICESTUDIO_RUNNER": "", "VOICESTUDIO_F5_DIR": str(nope / "f5"), "VOICESTUDIO_OMNI_DIR": str(nope / "omni"),
-                                 "VOICESTUDIO_PYTHON": sys.executable, "VOICESTUDIO_OMNI_PYTHON": sys.executable,
-                                 "VOICESTUDIO_C4_PYTHON": str(nope / "c4/bin/python")})   # interpreters exist: only the weights are missing (the Confucius4 env is made missing too)
+        h = Harness(extra_env={"VOICESTUDIO_SKIP_READY": "0", "VOICESTUDIO_RUNNER": "", "VOICESTUDIO_OMNI_DIR": str(nope / "omni"),
+                                    "VOICESTUDIO_PYTHON": sys.executable, "VOICESTUDIO_OMNI_PYTHON": sys.executable,   # only the weights are missing
+                                    "VOICESTUDIO_DRAMA3_DIR": str(nope / "drama3")})
         h.start()
         try:
             status = h.call("/api/status")[1]
             self.assertFalse(status["ready"])
             self.assertEqual(status["engines"]["omnivoice"]["reason"], "engine_files_missing")
             self.assertIn("OmniVoice weights", status["engines"]["omnivoice"]["hint"])
-            self.assertIn("F5-TTS-TH-V2 checkpoint", status["engines"]["f5"]["hint"])
-            self.assertEqual(status["engines"]["confucius4"]["reason"], "engine_files_missing")
-            self.assertIn("confucius4 env python", status["engines"]["confucius4"]["hint"])
+            self.assertEqual(status["engines"]["drama3"]["reason"], "engine_files_missing")
             code, resp = h.call("/api/jobs", {"text": "x"})
             self.assertEqual(code, 503)
             self.assertIn("is missing", resp["hint"])
         finally:
             h.close()
-
-    def test_confucius4_weights_missing_says_how_to_download_them(self):
-        nope = Path(tempfile.gettempdir()) / "nope-voicestudio-c4"
-        h = Harness(extra_env={"VOICESTUDIO_SKIP_READY": "0", "VOICESTUDIO_RUNNER": "", "VOICESTUDIO_C4_PYTHON": sys.executable,
-                               "VOICESTUDIO_PYTHON": sys.executable, "VOICESTUDIO_C4_MODEL": str(nope / "weights")})
-        h.start()
-        try:
-            state = h.call("/api/status")[1]["engines"]["confucius4"]
-            self.assertFalse(state["ready"])
-            self.assertIn("hf download", state["hint"])
-            self.assertIn(str(nope / "weights"), state["hint"])
-            code, resp = h.call("/api/jobs", {"text": "x", "engine": "confucius4"})
-            self.assertEqual(code, 503)
-        finally:
-            h.close()
-
-    def test_confucius4_weights_are_found_in_a_local_folder_or_the_hf_cache(self):
-        tmp = Path(tempfile.mkdtemp(prefix="vs-c4-"))
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        folder = tmp / "weights"
-        folder.mkdir()
-        (folder / "t2s_model.safetensors").write_bytes(b"x")
-        snap = tmp / "hub" / "models--mlx-community--Confucius4-TTS-mlx-int8" / "snapshots" / "abc"
-        snap.mkdir(parents=True)
-        (snap / "t2s_model.safetensors").write_bytes(b"x")
-        for model, cache in ((str(folder), {}), ("mlx-community/Confucius4-TTS-mlx-int8", {"HF_HUB_CACHE": str(tmp / "hub")})):
-            h = Harness(extra_env={"VOICESTUDIO_SKIP_READY": "0", "VOICESTUDIO_RUNNER": "", "VOICESTUDIO_C4_PYTHON": sys.executable,
-                                   "VOICESTUDIO_PYTHON": sys.executable, "VOICESTUDIO_C4_MODEL": model, **cache})
-            h.start()
-            try:
-                self.assertTrue(h.call("/api/status")[1]["engines"]["confucius4"]["ready"], model)
-            finally:
-                h.close()
 
 
 class CliTests(unittest.TestCase):
@@ -417,13 +448,13 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.cli("gallery", "--limit", "1")["items"][0]["id"], result["id"])
 
     def test_say_design_and_engines_lists_traits(self):
-        result = self.cli("say", "ลองเสียงใหม่", "--design", "male, low pitch", "--seed", "3")
+        result = self.cli("say", "ลองเสียงใหม่", "--engine", "omnivoice", "--design", "male, low pitch", "--seed", "3")
         self.assertEqual(result["status"], "done")
         self.assertEqual((result["params"]["design"], result["params"]["seed"]), ("male, low pitch", 3))
         engines = self.cli("engines")
         self.assertIn("young adult", engines["design_traits"]["age"])
         self.assertIn("estimates", engines)
-        bad = self.cli("say", "x", "--design", "purple", ok=False)
+        bad = self.cli("say", "x", "--engine", "omnivoice", "--design", "purple", ok=False)
         self.assertIn("trait", bad["hint"])
 
     def test_say_file_names_job_after_file(self):
@@ -442,14 +473,14 @@ class CliTests(unittest.TestCase):
         self.assertIn("voices", voice["hint"])
         music = self.cli("music", "calm piano", ok=False)
         self.assertIn("not ready", music["error"])
-        self.assertIn("downloading", music["hint"])
+        self.assertIn("models download ace-step", music["hint"])
         self.assertEqual(self.cli("job", "s-20200101-000000-0000", ok=False)["status"], "error")
 
     def test_voices_engines_status(self):
         self.assertEqual([v["id"] for v in self.cli("voices")["voices"]], ["default", "mali-el"])
         engines = self.cli("engines")
         self.assertTrue(engines["engines"]["omnivoice"]["ready"])
-        self.assertEqual(engines["engines"]["sao"]["reason"], "weights_downloading")
+        self.assertEqual(engines["engines"]["sao"]["reason"], "model_not_installed")
         self.assertIn("busy", self.cli("status"))
 
     def test_stop_closes_server(self):
@@ -943,75 +974,6 @@ class SfxJobScript(unittest.TestCase):
         self.assertEqual(sampler(0.3, 0.0), ("zeros", (1, 2, 3)))
 
 
-class Confucius4Worker(unittest.TestCase):
-    """engine/worker_confucius4.py: the text guard and the JSON-lines contract that need no model (the real model is in RealModels)."""
-    WORKER = ROOT / "engine" / "worker_confucius4.py"
-
-    @classmethod
-    def setUpClass(cls):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("worker_confucius4", cls.WORKER)
-        cls.mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.mod)
-
-    def test_a_sentence_mark_is_added_and_marked_or_short_text_is_left_alone(self):
-        self.assertEqual(self.mod.prepare_text("สวัสดีครับ"), "สวัสดีครับ.")
-        self.assertEqual(self.mod.prepare_text("  สวัสดี   ครับ. วันนี้  "), "สวัสดี ครับ. วันนี้.")
-        self.assertEqual(self.mod.prepare_text("ข้อความ. อีกข้อความ?"), "ข้อความ. อีกข้อความ?")
-        self.assertEqual(self.mod.prepare_text(""), "")
-
-    def test_one_long_unmarked_thai_sentence_is_split_at_spaces_never_mid_word(self):
-        long_text = " ".join(["พรทิพย์ผู้บัญชาการเห็นหุ่นยนต์หลายสิบตัว"] * 5)
-        prepared = self.mod.prepare_text(long_text)
-        parts = prepared.rstrip(".").split("; ")
-        self.assertGreaterEqual(len(parts), 3)
-        self.assertTrue(all(len(p) <= 80 for p in parts), [len(p) for p in parts])
-        self.assertEqual(" ".join(parts), long_text, "only the separators changed: no word was cut")
-        self.assertTrue(prepared.endswith("."))
-
-    def test_english_is_not_split_by_the_thai_80_character_rule(self):
-        english = "This is a fairly long English sentence that has plenty of words in it and one more clause without any mark at all"
-        self.assertNotIn(";", self.mod.prepare_text(english, "en"))
-
-    def _talk(self, *requests):
-        proc = subprocess.run([sys.executable, str(self.WORKER)], input="".join(json.dumps(r) + "\n" for r in requests),
-                              capture_output=True, text=True, timeout=60)
-        return proc, [json.loads(line) for line in proc.stdout.splitlines()]
-
-    def test_protocol_errors_are_replies_not_crashes_and_quit_ends_it(self):
-        proc, replies = self._talk({"cmd": "synth", "text": "x", "out": "/tmp/x.wav"}, {"cmd": "load", "ref_wav": "/nonexistent.wav"},
-                                   {"cmd": "dance"}, {"cmd": "quit"})
-        self.assertEqual(proc.returncode, 0)
-        self.assertEqual([r["ok"] for r in replies], [False, False, False, True])
-        self.assertIn("send a load command first", replies[0]["error"])
-        self.assertIn("reference clip not found", replies[1]["error"])
-        self.assertIn("unknown command", replies[2]["error"])
-
-    def test_stdout_carries_only_protocol_lines(self):
-        proc, replies = self._talk({"cmd": "dance"}, {"cmd": "quit"})
-        self.assertEqual(len(proc.stdout.splitlines()), len(replies))
-
-
-    def _tmp_dirs(self) -> set:
-        return set(Path(tempfile.gettempdir()).glob("confucius4_ref_*"))
-
-    def test_its_temp_folder_is_removed_on_quit_and_on_sigterm(self):
-        """Real bug 2026-11-28: each job left a confucius4_ref_* folder in $TMPDIR (72 found)."""
-        before = self._tmp_dirs()
-        self._talk({"cmd": "quit"})
-        self.assertEqual(self._tmp_dirs() - before, set())
-        proc = subprocess.Popen([sys.executable, str(self.WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        proc.stdin.write(json.dumps({"cmd": "dance"}) + "\n")
-        proc.stdin.flush()
-        self.assertFalse(json.loads(proc.stdout.readline())["ok"])
-        made = self._tmp_dirs() - before
-        self.assertEqual(len(made), 1)
-        proc.send_signal(signal.SIGTERM)
-        self.assertEqual(proc.wait(timeout=10), 143)
-        self.assertFalse(next(iter(made)).exists())
-
-
-
 class Separation(unittest.TestCase):
     """The engine code is self-contained: no import of other projects' module names, no sys.path into them."""
 
@@ -1057,14 +1019,12 @@ class EngineLayer(unittest.TestCase):
         out = json.loads(self.run_py("""
 import json, textprep as t
 paras = ["ปิดที่ 1,420.55 จุด เพิ่ม 0.8%", "The index closed at 1,420.55 points."]
-omni, _ = t.plan_pieces(paras, "omnivoice")
-f5, _ = t.plan_pieces(paras[:1], "f5")
-print(json.dumps({"omni": omni, "f5": [p["text"] for p in f5]}, ensure_ascii=False))"""))
+omni, _ = t.plan_pieces(paras)
+print(json.dumps({"omni": omni}, ensure_ascii=False))"""))
         thai, english = out["omni"]
         self.assertIn("หนึ่งพันสี่ร้อยยี่สิบจุดห้าห้า", thai["text"])
         self.assertIsNone(thai["language"])
         self.assertEqual((english["text"], english["language"]), ("The index closed at 1,420.55 points.", "English"))  # digits stay, flagged English
-        self.assertIn("1,420.55", out["f5"][0])  # F5 keeps raw digits (A/B)
 
     def test_mai_yamok_becomes_the_repeated_word_for_omnivoice(self):
         # OmniVoice misreads "ๆ" (user heard it 2026-11-16); newmm gives "ค่อยๆ" as one token but "เล็ก","ๆ" as two: both shapes
@@ -1072,18 +1032,30 @@ print(json.dumps({"omni": omni, "f5": [p["text"] for p in f5]}, ensure_ascii=Fal
 import json, textprep as t
 cases = ["ค่อยๆ กลายเป็นสีเทา", "ช่องว่างเล็กๆ ที่", "และอื่น ๆ", "เด็กๆเล่น", "ไม่มีไม้ยมก", "ๆ ต้นประโยค"]
 paras, _ = t.clean_document("ซื้อผัก ฯลฯ ทุกๆ 3 วัน", markdown=False)
-omni, stats = t.plan_pieces(paras, "omnivoice")
-f5, _ = t.plan_pieces(paras, "f5")
-eng, _ = t.plan_pieces(["Repeat ๆ stays in English text"], "omnivoice")
+omni, stats = t.plan_pieces(paras)
+eng, _ = t.plan_pieces(["Repeat ๆ stays in English text"])
 print(json.dumps({"cases": [t.expand_mai_yamok(c) for c in cases], "omni": omni[0]["text"], "stats": stats,
-                  "f5": f5[0]["text"], "eng": eng[0]["text"]}, ensure_ascii=False))"""))
+                  "eng": eng[0]["text"]}, ensure_ascii=False))"""))
         self.assertEqual(out["cases"], [["ค่อยค่อย กลายเป็นสีเทา", 1], ["ช่องว่างเล็กเล็ก ที่", 1], ["และอื่นอื่น", 1],
                                         ["เด็กเด็กเล่น", 1], ["ไม่มีไม้ยมก", 0], [" ต้นประโยค", 0]])
         self.assertEqual(out["omni"], "ซื้อผัก และอื่นอื่น ทุกทุก สาม วัน")   # ฯลฯ -> และอื่น ๆ -> และอื่นอื่น; digits -> words
         self.assertEqual((out["stats"]["mai_yamok"], out["stats"]["numbers"]), (2, 1))
         self.assertNotIn("ๆ", out["omni"])
-        self.assertIn("ๆ", out["f5"])                      # F5 untouched until it is shown to misread the mark
         self.assertEqual(out["eng"], "Repeat ๆ stays in English text")  # English pieces are left as written
+
+    def test_drama3_voice_tags_survive_cleaning_and_are_stripped_for_other_engines(self):
+        # 2026-12-10: the cleaner dropped <whisper>..</whisper> in .md files as HTML and merged a line that opens with a
+        # tag ("<|speaker:1|>", "[calm, clear, steady]") into its neighbour (the tag's English letters looked like a wrapped line).
+        out = json.loads(self.run_py("""
+import json, textprep as t
+raw = "[sad] ฉันคิดถึงเธอ [sighs] มาก\\n<whisper>อย่าบอกใคร</whisper> นะ\\n<|speaker:1|> ได้เลย [laughs]\\n[calm, clear, steady] สวัสดีครับ\\nดู <b>ตัวหนา</b> [หมายเหตุ] ครับ\\nThis is a wrapped\\nEnglish line."
+md, _ = t.clean_document(raw, markdown=True)
+print(json.dumps({"md": md, "stripped": [t.strip_voice_tags(p) for p in md]}, ensure_ascii=False))"""))
+        self.assertEqual(out["md"], ["[sad] ฉันคิดถึงเธอ [sighs] มาก", "<whisper>อย่าบอกใคร</whisper> นะ", "<|speaker:1|> ได้เลย [laughs]",
+                                     "[calm, clear, steady] สวัสดีครับ", "ดู ตัวหนา [หมายเหตุ] ครับ", "This is a wrapped English line."])
+        self.assertEqual(out["stripped"][:4], ["ฉันคิดถึงเธอ มาก", "อย่าบอกใคร นะ", "ได้เลย", "สวัสดีครับ"])
+        self.assertEqual(out["stripped"][4], "ดู ตัวหนา [หมายเหตุ] ครับ")   # Thai in brackets is text, not a tag
+        self.assertIn("textprep.strip_voice_tags(p)", (ROOT / "engine" / "speech_job.py").read_text(encoding="utf-8"))
 
     def test_mai_yamok_after_a_compound_repeats_only_its_last_word(self):
         # newmm keeps "บ้านเล็ก" / "เด็กเล็ก" as one dictionary word, so "หมู่บ้านเล็ก ๆ" was read "หมู่บ้านเล็กบ้านเล็ก" (2026-11-20, wormhole
@@ -1100,29 +1072,19 @@ print(json.dumps([t.expand_mai_yamok(c) for c in cases], ensure_ascii=False))"""
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stderr[-400:])
         result = json.loads(proc.stdout)
-        self.assertEqual((result["status"], result["engine"]), ("ok", "omnivoice"))
+        self.assertEqual((result["status"], result["engine"]), ("ok", "drama3"))
         self.assertEqual(result["text"], "ค่อยค่อย เดิน สอง ก้าว")
         self.assertEqual(result["stats"]["mai_yamok"], 1)
 
-    def test_glossary_and_acronyms_for_f5(self):
-        out = self.run_py("""
-import textprep as t
-print(t.prepare_f5(["ChatGPT และ SCB ดี", "ซื้อ XYZ"], {"XYZ": "เอ็กซ์วายแซด"})[0])""")
-        self.assertIn("แชตจีพีที", out)
-        self.assertIn("เอสซีบี", out)
-        self.assertIn("เอ็กซ์วายแซด", out)
-
-    def test_pieces_sizes_and_boundaries(self):
+    def test_pieces_are_long_for_omnivoice_and_the_last_one_ends_the_paragraph(self):
         out = json.loads(self.run_py("""
 import json, textprep as t
 para = "ประโยคแรกของเรื่องนี้ค่อนข้างยาวและมีรายละเอียดมากพอสมควร " * 8
-pieces, _ = t.plan_pieces([para, para[:60]], "f5")
-omni, _ = t.plan_pieces([para], "omnivoice")
-print(json.dumps({"f5": [(len(p["text"]), p["boundary"]) for p in pieces], "omni": len(omni)}))"""))
-        self.assertGreater(len(out["f5"]), 3)
-        self.assertTrue(all(n <= 150 + 1 for n, _ in out["f5"]), out)
-        self.assertEqual(out["f5"][-1][1], "paragraph")
-        self.assertLess(out["omni"], len(out["f5"]))  # OmniVoice takes much longer pieces
+pieces, _ = t.plan_pieces([para, para[:60]])
+print(json.dumps([(len(p["text"]), p["boundary"]) for p in pieces]))"""))
+        self.assertGreaterEqual(len(out), 2)
+        self.assertEqual(out[-1][1], "paragraph")
+        self.assertTrue(all(n <= 450 for n, _ in out), out)
 
     def test_concat_inserts_designed_pauses_and_master_makes_m4a(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1146,9 +1108,9 @@ print(json.dumps({{"dur": audio.wav_duration(f"{{tmp}}/ab.wav"), "peak": audio.p
         self.assertGreater(out["m4a"], 1000)
 
 
-@unittest.skipUnless(os.environ.get("VOICESTUDIO_REAL") == "1", "real-model run: set VOICESTUDIO_REAL=1 (loads F5 and OmniVoice, ~1 minute)")
+@unittest.skipUnless(os.environ.get("VOICESTUDIO_REAL") == "1", "real-model run: set VOICESTUDIO_REAL=1 (loads OmniVoice, ~1 minute)")
 class RealModels(unittest.TestCase):
-    """The same server and CLI with NO fake runner: real F5, real OmniVoice (clone and design), real mastering."""
+    """The same server and CLI with NO fake runner: real OmniVoice (clone and design), real mastering."""
 
     @classmethod
     def setUpClass(cls):
@@ -1165,9 +1127,7 @@ class RealModels(unittest.TestCase):
 
     def test_engines_ready(self):
         engines = self.h.call("/api/status")[1]["engines"]
-        self.assertTrue(engines["f5"]["ready"], engines["f5"])
         self.assertTrue(engines["omnivoice"]["ready"], engines["omnivoice"])
-        self.assertTrue(engines["confucius4"]["ready"], engines["confucius4"])
 
     def run_job(self, **body) -> dict:
         job = self.h.wait(self.h.submit(**body)["id"], timeout=400)
@@ -1178,10 +1138,6 @@ class RealModels(unittest.TestCase):
         self.assertNotIn("Traceback", Path(job["dir"], "run.log").read_text(encoding="utf-8"))
         return job
 
-    def test_f5_thai_with_digits(self):
-        job = self.run_job(engine="f5", quality="fast", text="สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด เพิ่มขึ้น 0.8% ตามหุ้นกลุ่มเทคโนโลยี")
-        self.assertEqual(job["params"]["engine"], "f5")
-
     def test_omnivoice_mixed_thai_english_and_template_voice(self):
         text = "สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด\n\nThe index closed at 1,420.55 points, up 0.8 percent."
         self.run_job(engine="omnivoice", text=text)
@@ -1190,23 +1146,55 @@ class RealModels(unittest.TestCase):
     def test_omnivoice_design(self):
         self.run_job(engine="omnivoice", text="ทดสอบเสียงที่ออกแบบจากลักษณะ ผู้หญิงวัยหนุ่มสาว ระดับเสียงปานกลาง อ่านข่าวเศรษฐกิจประจำวันให้ฟังอย่างชัดเจน", design="female, young adult", seed=7)
 
-    def test_confucius4_thai_english_and_a_template_voice(self):
-        text = "สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด\n\nThe index closed at 1,420.55 points, up 0.8 percent."
-        before = set(Path(tempfile.gettempdir()).glob("confucius4_ref_*"))
-        job = self.run_job(engine="confucius4", text=text)
-        self.assertEqual((job["params"]["engine"], job["params"]["speed"]), ("confucius4", 1.0))
-        self.run_job(engine="confucius4", text=text, voice="mali-el")
-        self.assertEqual(set(Path(tempfile.gettempdir()).glob("confucius4_ref_*")) - before, set(), "the worker left its temp folder")
 
+
+class Drama3EditionTests(unittest.TestCase):
+    """The edition chosen in the Models window reaches the studio without a restart."""
+
+    def edition(self, here=(), choice="{}", **env: str) -> str:
+        with tempfile.TemporaryDirectory() as state:
+            (Path(state) / "choice.json").write_text(choice)
+            code = f"import drama3_edition as d, model_manager as m; m.installed = lambda model: model['id'] in {list(here)!r}; print(d.filename())"
+            done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env={**os.environ, "HALO_MODEL_STATE": state, **env}, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def test_the_choice_counts_while_it_is_installed_else_the_first_one_that_is(self) -> None:
+        both = ["drama3-max", "drama3-pro"]
+        self.assertEqual(self.edition(), "drama3-thai-max-12gb.gguf")
+        self.assertEqual(self.edition(["drama3-anygpu"]), "drama3-thai-anygpu-4gb.gguf")
+        self.assertEqual(self.edition(both), "drama3-thai-max-12gb.gguf")
+        self.assertEqual(self.edition(both, '{"drama3": "drama3-pro"}'), "drama3-thai-pro-8gb.gguf")
+        self.assertEqual(self.edition(["drama3-max"], '{"drama3": "drama3-pro"}'), "drama3-thai-max-12gb.gguf")
+        self.assertEqual(self.edition(both, "not json"), "drama3-thai-max-12gb.gguf")
+        self.assertEqual(self.edition(both, VOICESTUDIO_DRAMA3="turbo"), "drama3-thai-turbo-8gb.gguf")
+
+
+class ModelsPage(unittest.TestCase):
+    def test_the_page_sees_the_models_and_other_sites_are_refused(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="voicestudio-models-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        h = Harness(extra_env={"VOICESTUDIO_AUDIO_MODELS": str(tmp / "audio"), "HALO_MODEL_STATE": str(tmp / "state"), "HALO_TRASH": str(tmp / "trash")})
+        h.start()
+        self.addCleanup(h.close)
+        ids = [m["id"] for m in h.call("/api/models")[1]["models"]]
+        self.assertIn("drama3-anygpu", ids)
+        self.assertFalse([i for i in ids if "f5" in i or "confucius" in i])
+        self.assertIn(b"/api/models", h.call("/models.js", raw=True)[1])
+        self.assertIn(b"/models.js", h.call("/", raw=True)[1])
+        code, answer = h.call("/api/models", {"action": "delete", "id": "nothing"})
+        self.assertEqual((code, answer["ok"]), (409, False))
+        self.assertEqual(h.call("/api/models", {"action": "delete", "id": "omnivoice"}, headers={"Origin": "https://example.org"})[0], 403)
+        self.assertEqual(h.call("/api/models", {"action": "delete", "id": "omnivoice"})[0], 200)
 
 
 if __name__ == "__main__":
     unittest.main()
 
 
-@unittest.skipUnless(os.environ.get("VOICESTUDIO_REAL") == "1", "real-model run: set VOICESTUDIO_REAL=1 (loads ACE-Step, ~1 minute, needs the 35B stopped)")
+@unittest.skipUnless(os.environ.get("VOICESTUDIO_REAL") == "1", "real-model run: set VOICESTUDIO_REAL=1 (loads ACE-Step, ~1 minute, close other big models first)")
 class RealMusic(unittest.TestCase):
-    """The server with the real ACE-Step 1.5: readiness from the real watchdog files, one short instrumental clip."""
+    """The server with the real ACE-Step 1.5: readiness from the real file list, one short instrumental clip."""
 
     def test_short_instrumental_clip(self):
         h = Harness(extra_env={"VOICESTUDIO_WATCHDOG": str(ROOT / "weights")})
@@ -1238,7 +1226,7 @@ class RealMusic(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("VOICESTUDIO_REAL") == "1", "real-model run: set VOICESTUDIO_REAL=1 (loads Stable Audio Open, ~30 s)")
 class RealSfx(unittest.TestCase):
-    """The server with the real Stable Audio Open: readiness from the real watchdog files, one short clip with few steps."""
+    """The server with the real Stable Audio Open: readiness from the real file list, one short clip with few steps."""
 
     def test_short_clip(self):
         h = Harness(extra_env={"VOICESTUDIO_WATCHDOG": str(ROOT / "weights")})

@@ -6,12 +6,7 @@ server.log
 __pycache__/
 tests/work/
 .DS_Store
-weights/DONE*
-weights/FAILED*
-weights/*.part
-weights/*.log
-weights/*.out
-weights/progress*.csv
-weights/status*.json
-weights/*.pid
-glossary.json
+
+# the Models window: progress, logs, the chosen model; its own copy of uv
+model_state/
+.tools/

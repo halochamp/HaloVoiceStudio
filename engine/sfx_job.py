@@ -2,7 +2,7 @@
 """ONE HaloVoiceStudio sound-effect job: a text prompt -> Stable Audio Open 1.0 (diffusers StableAudioPipeline) -> a loudness-mastered stereo m4a.
 
 Run it with the sao env's python (~/Models/AudioStudio/envs/sao, made with uv; nothing else lives in it).  The weights are the diffusers-format
-folder fetched by weights/dl_watchdog_sao.sh; they are only read.  
+folder fetched by model_manager.py; they are only read.  
 
     sfx_job.py --text-file prompt.txt --out-dir outputs/<id> --weights-dir ~/Models/AudioStudio/stable-audio-open-1.0 --seconds 10 --seed 7
                [--steps 100] [--cfg 7] [--negative-file n.txt]

@@ -1,0 +1,1 @@
+SanookAi/drama-3-thai@52952cfa63894e1fa84208f5645982bd60fab72d|drama3-thai-max-12gb.gguf|12741560096|edd6bf39c4b7e1b29d21dcf5ae6c7565a1a0c0db773a701743b4352db3e4985f|~/Models/AudioStudio/drama3-thai/drama3-thai-max-12gb.gguf

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VoiceStudio: a local web UI + job queue for voices and sound: Thai/English speech (F5-TTS-TH-V2, OmniVoice), music (ACE-Step 1.5)
+"""VoiceStudio: a local web UI + job queue for voices and sound: Thai/English speech (Drama-3 Thai, OmniVoice), music (ACE-Step 1.5)
 and sound effects (Stable Audio Open 1.0); the last two run in their own uv envs once their weights are complete.
 
 Standard library only, binds to 127.0.0.1.  One subprocess per job (engine/speech_job.py, music_job.py, sfx_job.py), so every model leaves RAM
@@ -28,24 +28,28 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
+import drama3_edition
+import idle_exit
+import model_list
+import model_manager
+
+IDLE = idle_exit.Idle()     # ends the server after 24 hours without use
+
 ROOT = Path(__file__).resolve().parent
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("VOICESTUDIO_PORT", "8097"))
 OUT = Path(os.environ.get("VOICESTUDIO_OUT", ROOT / "outputs"))
 STATIC = ROOT / "index.html"
 VOICES_DIR = Path(os.environ.get("VOICESTUDIO_VOICES", ROOT / "voices"))          # <id>/ref_voice.wav + ref_voice.txt (+ voice.json)
-GLOSSARY = Path(os.environ.get("VOICESTUDIO_GLOSSARY", ROOT / "glossary.json"))   # optional {"Term": "คำอ่าน"} for the F5 engine
-WATCHDOG = Path(os.environ.get("VOICESTUDIO_WATCHDOG", ROOT / "weights"))   # the resumable weight downloaders + their manifests
-# Python envs (made by install.sh) and model WEIGHTS live outside the repository, under ~/Models/AudioStudio (override: VOICESTUDIO_AUDIO_MODELS).
+WATCHDOG = Path(os.environ.get("VOICESTUDIO_WATCHDOG", ROOT / "weights"))   # the lists of every model's files (model_manager.py reads them too)
+# Python envs and model WEIGHTS live outside the repository, under ~/Models/AudioStudio (override: VOICESTUDIO_AUDIO_MODELS).
 AUDIO_MODELS = Path(os.environ.get("VOICESTUDIO_AUDIO_MODELS", Path.home() / "Models/AudioStudio"))
 ENVS = Path(os.environ.get("VOICESTUDIO_ENVS", AUDIO_MODELS / "envs"))
-JOB_PYTHON = Path(os.environ.get("VOICESTUDIO_PYTHON", ENVS / "speech/bin/python"))        # runs engine/speech_job.py and the F5 worker
+JOB_PYTHON = Path(os.environ.get("VOICESTUDIO_PYTHON", ENVS / "speech/bin/python"))        # runs engine/speech_job.py
 OMNI_PYTHON = Path(os.environ.get("VOICESTUDIO_OMNI_PYTHON", ENVS / "omnivoice/bin/python"))   # runs the OmniVoice worker
-F5_DIR = Path(os.environ.get("VOICESTUDIO_F5_DIR", AUDIO_MODELS / "f5-th-v2"))             # optional: bring your own F5-TTS-TH-V2 files
 OMNI_DIR = Path(os.environ.get("VOICESTUDIO_OMNI_DIR", AUDIO_MODELS / "omnivoice"))
-C4_PYTHON = Path(os.environ.get("VOICESTUDIO_C4_PYTHON", ENVS / "confucius4/bin/python"))   # made by `./install.sh --confucius4`; runs the Confucius4 worker (mlx-audio 0.6.8)
-C4_MODEL = os.environ.get("VOICESTUDIO_C4_MODEL", "mlx-community/Confucius4-TTS-mlx-int8")   # Hugging Face repo id (read from the local cache only) or a folder
-ACE_PYTHON = Path(os.environ.get("VOICESTUDIO_ACE_PYTHON", AUDIO_MODELS / "envs/acestep/bin/python"))   # uv env that holds ACE-Step and nothing else
+DRAMA3_DIR = Path(os.environ.get("VOICESTUDIO_DRAMA3_DIR", AUDIO_MODELS / "drama3-thai"))
+ACE_PYTHON = Path(os.environ.get("VOICESTUDIO_ACE_PYTHON", ENVS / "acestep/bin/python"))   # uv env that holds ACE-Step and nothing else
 ACE_RUN_DIR = Path(os.environ.get("VOICESTUDIO_ACE_RUN_DIR", AUDIO_MODELS / "envs/acestep-ckpt"))       # symlinks to the weights + its own copies of the .py files
 SAO_PYTHON = Path(os.environ.get("VOICESTUDIO_SAO_PYTHON", AUDIO_MODELS / "envs/sao/bin/python"))        # uv env that holds Stable Audio Open and nothing else
 SFX_RUNNER = shlex.split(os.environ["VOICESTUDIO_SFX_RUNNER"]) if os.environ.get("VOICESTUDIO_SFX_RUNNER") else [str(SAO_PYTHON), str(ROOT / "engine/sfx_job.py")]
@@ -55,15 +59,15 @@ SKIP_READY = os.environ.get("VOICESTUDIO_SKIP_READY") == "1"           # tests w
 # Optional guard: ports of other large local model servers (e.g. an LLM on :8085). Empty by default; with ports set, music jobs are refused while one is open.
 BIG_PORTS = [int(p) for p in os.environ.get("VOICESTUDIO_BIG_PORTS", "").split(",") if p.strip()]
 
-DEFAULTS = {"engine": "omnivoice", "voice": "default", "speed": 1.0, "quality": "balanced"}
-# Reading speed when none is given, per engine: OmniVoice 1.15 (judged by ear at 1.0 / 1.1 / 1.2: 1.1 a little slow, 1.2 a little fast);
-# F5 keeps 1.0 (never judged at another speed).  An explicit speed always wins.
-ENGINE_DEFAULT_SPEED = {"omnivoice": 1.15, "f5": 1.0, "confucius4": 1.0}   # Confucius4 has no speed control: the job always sends 1.0
+DEFAULTS = {"engine": "drama3", "voice": "default", "speed": 1.0}
+# Reading speed when none is given, per engine: OmniVoice 1.15 (judged by ear at 1.0 / 1.1 / 1.2: 1.1 a little slow, 1.2 a little fast).
+# An explicit speed always wins.
+ENGINE_DEFAULT_SPEED = {"drama3": 1.0, "omnivoice": 1.15}   # Drama-3 has no speed control: the job always sends 1.0
 SPEED_RANGE = (0.8, 1.2)
 MUSIC_SECONDS = (10.0, 180.0)   # ACE-Step takes 10-600 s; the cap keeps one job inside a sensible time on this Mac
 MUSIC_DEFAULT_SECONDS = 30.0
-MUSIC_CACHE_MIB = int(os.environ.get("VOICESTUDIO_ACE_CACHE_MIB", "512"))   # MLX buffer-cache cap: measured peak 28 GiB instead of 39 GiB (KNOWLEDGE.md)
-MUSIC_BITS_CHOICES = (32, 16, 8)   # model precision of ACE-Step (engine/music_job.py): 16 = bfloat16, 8 = bfloat16 + 8-bit DiT (float16 gave NaN with lyrics, 2026-11-27)
+MUSIC_CACHE_MIB = int(os.environ.get("VOICESTUDIO_ACE_CACHE_MIB", "512"))   # MLX buffer-cache cap: measured peak 28 GiB instead of 39 GiB
+MUSIC_BITS_CHOICES = (32, 16, 8)   # model precision of ACE-Step (engine/music_job.py): 16 = bfloat16, 8 = bfloat16 + 8-bit DiT (float16 gave NaN with lyrics)
 MUSIC_BITS_DEFAULT = int(os.environ.get("VOICESTUDIO_ACE_BITS", "32"))
 MUSIC_ALLOW_WITH_BIG = os.environ.get("VOICESTUDIO_MUSIC_WITH_BIG") == "1"   # music peaks at 17-22 GiB at 32 bit (engine/music_job.py, low-RAM parts): refuse while a big model server from VOICESTUDIO_BIG_PORTS is up unless this is set
 SFX_SECONDS = (1.0, 47.0)       # Stable Audio Open's own limit
@@ -90,26 +94,25 @@ DESIGN_TRAITS = {
 }
 
 
-# kind: speech, music (ACE-Step) and sfx (Stable Audio Open) all run; the music/sfx weights are fetched by HaloVideoStudio/watchdog and an engine is
-# "ready" only when its weights are complete (manifest sizes + DONE marker) AND its env python + runner exist.
+# kind: speech, music (ACE-Step) and sfx (Stable Audio Open). An engine is "ready" only when every file of its model is here with its exact
+# size (model_manager.py downloads them) AND its Python environment exists.
 ENGINES = {
+    "drama3": {"kind": "speech", "label": "Drama-3 Thai",
+               "about": "Thai + English (44.1 kHz, runs on audio.cpp Metal), clones a reference voice "
+                        "and supports inline emotion tags [whispering, tense] / [excited, energetic] / [warm, reflective] and multi-speaker <|speaker:N|>; "
+                        "about 1.5-1.8x faster than real time on an M5 Pro; the default engine",
+               "license": "Fish Audio Community License v1.0 (free commercial < USD 500k/yr; show 'Built with Fish Audio'; no hosted TTS API)",
+               "notice": "Built with Fish Audio"},
     "omnivoice": {"kind": "speech", "label": "OmniVoice",
-                  "about": "Thai + English (reads English directly), pauses and flow judged better than F5 by ear; can also design a voice from traits",
+                  "about": "Thai + English (reads English directly); can also design a voice from traits",
                   "license": "CC-BY-NC 4.0: personal / non-commercial use only"},
-    "f5": {"kind": "speech", "label": "F5-TTS-TH-V2",
-           "about": "Thai only (refuses mostly-English text); optional: bring your own F5-TTS-TH-V2 files",
-           "license": "licence of the F5-TTS-TH-V2 weights: check the source you got them from"},
-    "confucius4": {"kind": "speech", "label": "Confucius4-TTS",
-                   "about": "Thai + English, clones a reference voice (2-8 s); pacing judged better than OmniVoice's but its voice judged worse (by ear, 2026-11-26); "
-                            "no speed control and no voice design; the 8-12 kHz band its vocoder does not make is rebuilt",
-                   "license": "Apache-2.0 (model and MLX port): commercial use allowed; the licences of its bundled BigVGAN / speaker-encoder parts are not checked yet"},
-    "acestep": {"kind": "music", "label": "ACE-Step 1.5", "about": "text to music (songs, background music); low-RAM parts: peak 17-22 GiB at 32 bit (30-600 s, measured 2026-11-27)",
-                "license": "MIT", "manifest": "manifest_audio.txt", "done": "DONE_audio", "status": "status_audio.json",
-                "dest": Path.home() / "Models/AudioStudio/ACE-Step-1.5", "runner": ROOT / "engine/music_job.py"},
+    "acestep": {"kind": "music", "label": "ACE-Step 1.5", "about": "text to music (songs, background music); low-RAM parts: peak 17-22 GiB at 32 bit (30-600 s, measured)",
+                "license": "MIT", "manifest": "manifest_audio.txt", "model": "ace-step",
+                "dest": AUDIO_MODELS / "ACE-Step-1.5", "runner": ROOT / "engine/music_job.py"},
     "sao": {"kind": "sfx", "label": "Stable Audio Open 1.0", "about": "text to sound effects and ambience, up to 47 s stereo",
             "license": "Stability AI Community License (free below US$1M yearly revenue; show 'Powered by Stability AI')",
-            "manifest": "manifest_sao.txt", "done": "DONE_sao", "status": "status_sao.json",
-            "dest": Path.home() / "Models/AudioStudio/stable-audio-open-1.0", "runner": ROOT / "engine/sfx_job.py",
+            "manifest": "manifest_sao.txt", "model": "stable-audio",
+            "dest": AUDIO_MODELS / "stable-audio-open-1.0", "runner": ROOT / "engine/sfx_job.py",
             "notice": "Powered by Stability AI"},
 }
 
@@ -139,11 +142,29 @@ def port_open(port: int) -> bool:
         return sock.connect_ex((HOST, port)) == 0
 
 
+def not_a_model_server(port: int) -> bool:
+    """True when something else holds the port: it answers HTTP 404 on both /health and /v1/models (an unrelated local web server on
+    :8080 used to block every order for good).  No answer, or any other answer, counts as a model server: one that is still loading
+    does not answer yet and already holds the memory."""
+    import urllib.error
+
+    codes = []
+    for path in ("/health", "/v1/models"):
+        try:
+            urllib.request.urlopen(f"http://{HOST}:{port}{path}", timeout=1.0).close()
+            return False
+        except urllib.error.HTTPError as exc:
+            codes.append(exc.code)
+        except (OSError, ValueError):
+            return False
+    return codes == [404, 404]
+
+
 def big_models_up() -> list[dict]:
     """Large local model servers listening on VOICESTUDIO_BIG_PORTS (none by default). Speech and sound effects never refuse; only music does."""
     found = []
     for port in BIG_PORTS:
-        if port_open(port):
+        if port_open(port) and not not_a_model_server(port):
             name = ""
             try:
                 with urllib.request.urlopen(f"http://{HOST}:{port}/v1/models", timeout=1.5) as resp:
@@ -161,32 +182,13 @@ def read_manifest(path: Path) -> list[dict]:
         for line in path.read_text(encoding="utf-8").splitlines():
             parts = line.split("|")
             if len(parts) == 5:
-                rows.append({"path": parts[1], "size": int(parts[2]), "dest": os.path.expanduser(parts[4])})
+                rows.append({"path": parts[1], "size": int(parts[2]), "dest": os.path.expanduser(model_list.place(parts[4]))})
     except (OSError, ValueError):
         pass
     return rows
 
 
-def download_state(status_file: Path) -> dict:
-    try:
-        raw = json.loads(status_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    done, total = int(raw.get("done_bytes") or 0), int(raw.get("total_bytes") or 0)
-    return {"state": raw.get("state"), "done_gib": round(done / 2**30, 2), "total_gib": round(total / 2**30, 2),
-            "percent": round(100 * done / total, 1) if total else 0}
-
-
-def c4_weights_present() -> bool:
-    """The Confucius4 MLX weights: a local folder, or the Hugging Face cache entry of the repo id (the worker never downloads inside a job)."""
-    if Path(C4_MODEL).is_dir():
-        return (Path(C4_MODEL) / "t2s_model.safetensors").is_file()
-    hub = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get("HF_HOME") or "~/.cache/huggingface").expanduser() / "hub").expanduser()
-    snapshots = hub / ("models--" + C4_MODEL.replace("/", "--")) / "snapshots"
-    try:
-        return any((s / "t2s_model.safetensors").is_file() for s in snapshots.iterdir())
-    except OSError:
-        return False
+GET_MODEL = "Open Models on the page and press Download, or run: python3 voicestudio.py models download ID"
 
 
 def engine_state(engine_id: str) -> dict:
@@ -195,44 +197,39 @@ def engine_state(engine_id: str) -> dict:
     if SKIP_READY and spec["kind"] == "speech":
         return {"ready": True, "reason": "skipped (test mode)"}
     if spec["kind"] == "speech":
-        checks = [(JOB_PYTHON, "the speech env python (runs the job" + (" and the F5 worker" if engine_id == "f5" else "") + ")"),
+        checks = [(JOB_PYTHON, "the speech Python environment"),
                   (ROOT / "engine/speech_job.py", "engine/speech_job.py")]
-        if engine_id == "omnivoice":
-            checks += [(OMNI_PYTHON, "the omnivoice env python"), (OMNI_DIR / "model.safetensors", "the OmniVoice weights")]
-        elif engine_id == "confucius4":
-            checks += [(C4_PYTHON, "the confucius4 env python (./install.sh --confucius4, mlx-audio 0.6.8)"), (ROOT / "engine/worker_confucius4.py", "engine/worker_confucius4.py")]
+        if engine_id == "drama3":
+            checks += [(ROOT / "engine/worker_drama3.py", "engine/worker_drama3.py"),
+                       (DRAMA3_DIR / "bin/audiocpp_cli", "the audio.cpp program"),
+                       (DRAMA3_DIR / drama3_edition.filename(), f"the Drama-3 Thai model ({drama3_edition.selected()})")]
         else:
-            checks += [(F5_DIR / "model_350000.pt", "the F5-TTS-TH-V2 checkpoint"), (F5_DIR / "vocab.txt", "the F5 vocab file")]
+            checks += [(OMNI_PYTHON, "the OmniVoice Python environment"), (OMNI_DIR / "model.safetensors", "the OmniVoice weights")]
         if not os.environ.get("VOICESTUDIO_RUNNER"):
             for path, what in checks:
                 if not path.is_file():
-                    return {"ready": False, "reason": "engine_files_missing", "hint": f"{spec['label']}: {what} is missing: {path}"}
-            if engine_id == "confucius4" and not c4_weights_present():
-                return {"ready": False, "reason": "engine_files_missing",
-                        "hint": f"{spec['label']}: the MLX weights are not in the Hugging Face cache; download them once with: hf download {C4_MODEL}"}
+                    return {"ready": False, "reason": "engine_files_missing", "hint": f"{spec['label']}: {what} is missing. {GET_MODEL} ({path})"}
         return {"ready": True, "reason": "ok"}
     rows = read_manifest(WATCHDOG / spec["manifest"])
-    done_mark = WATCHDOG / spec["done"]
     missing = [r["path"] for r in rows if not Path(r["dest"]).is_file() or Path(r["dest"]).stat().st_size != r["size"]]
-    if not rows or missing or not done_mark.is_file():
-        dl = download_state(WATCHDOG / spec["status"])
-        extra = f" ({dl['done_gib']} of {dl['total_gib']} GiB)" if dl.get("total_gib") else " (queued after the MiniMax-H3 download)"
-        return {"ready": False, "reason": "weights_downloading", "download": dl,
-                "hint": f"{spec['label']} weights are still downloading{extra}: {WATCHDOG / spec['status']}. Ready when {done_mark.name} exists."}
-    if not spec["runner"]:
-        return {"ready": False, "reason": "runner_not_installed", "weights": str(spec["dest"]),
-                "hint": f"{spec['label']} weights are in {spec['dest']} but its runner environment is not installed or written yet "
-                        "(see KNOWLEDGE.md, 'Music and sound effects'). Ask the user before downloading its dependencies."}
+    if not rows or missing:
+        return {"ready": False, "reason": "model_not_installed", "model": spec["model"],
+                "hint": f"{spec['label']} is not downloaded, or not completely. {GET_MODEL.replace(' ID', ' ' + spec['model'])}"}
     override, python, env_name = ("VOICESTUDIO_MUSIC_RUNNER", ACE_PYTHON, "acestep") if spec["kind"] == "music" else ("VOICESTUDIO_SFX_RUNNER", SAO_PYTHON, "sao")
     if not os.environ.get(override):
-        for path, what in ((python, f"the {env_name} env python (uv env, see KNOWLEDGE.md)"), (spec["runner"], f"the {spec['kind']} runner")):
+        for path, what in ((python, f"the {env_name} Python environment"), (spec["runner"], f"the {spec['kind']} runner")):
             if not Path(path).is_file():
-                return {"ready": False, "reason": "engine_files_missing", "hint": f"{spec['label']}: {what} is missing: {path}"}
+                return {"ready": False, "reason": "engine_files_missing", "hint": f"{spec['label']}: {what} is missing. {GET_MODEL} ({path})"}
     return {"ready": True, "reason": "ok"}
 
 
+def default_engine() -> str:
+    """The speech engine of an order that names none: Drama-3, or the other one when only that is on this Mac."""
+    return next((e for e in (DEFAULTS["engine"], "omnivoice") if engine_state(e)["ready"]), DEFAULTS["engine"])
+
+
 def list_voices() -> list[dict]:
-    rows = [{"id": "default", "label": "เสียงมาตรฐาน (VOX)", "gender": "", "note": "", "builtin": True}]
+    rows = [{"id": "default", "label": "เสียงมาตรฐาน", "gender": "", "note": "", "builtin": True}]
     try:
         folders = sorted(d for d in VOICES_DIR.iterdir() if d.is_dir() and VOICE_ID_RE.match(d.name))
     except OSError:
@@ -267,7 +264,8 @@ def estimates() -> dict:
     """Seconds of work per input character, from this machine's own finished jobs (median per engine; includes the model load).
     Rough on purpose: it only warns the user how long a long text will take before they start it."""
     with LOCK:
-        done = [j for j in JOBS.values() if j["status"] == "done" and j.get("elapsed_sec") and j["params"].get("text")]
+        done = [j for j in JOBS.values() if j["status"] == "done" and j.get("elapsed_sec") and j["params"].get("text")
+                and j["params"].get("engine") in ENGINES]   # old jobs of a removed engine stay on disk (they broke the whole status)
     out: dict[str, dict] = {}
     for engine in {j["params"]["engine"] for j in done}:
         if ENGINES[engine]["kind"] == "music":  # scales with the length of the song, not of the prompt
@@ -370,7 +368,7 @@ def parse_sfx(body: dict, engine: str) -> dict:
 def parse_params(body: dict) -> dict:
     if not isinstance(body, dict):
         raise BadRequest("The request must be a JSON object")
-    engine = str(body.get("engine") or DEFAULTS["engine"]).strip().casefold()
+    engine = str(body.get("engine") or default_engine()).strip().casefold()
     if engine not in ENGINES:
         raise BadRequest(f"Unknown engine '{engine}'", "Engines: " + ", ".join(ENGINES))
     spec = ENGINES[engine]
@@ -385,12 +383,15 @@ def parse_params(body: dict) -> dict:
         raise BadRequest(f"{spec['label']} has no job type yet", "Only speech and music jobs can run.", status=503)
     text = str(body.get("text") or "").strip()
     if not text:
-        raise BadRequest("The text is required", "Give the words to read (Thai or English). OmniVoice reads both; F5 reads Thai only.")
+        raise BadRequest("The text is required", "Give the words to read (Thai or English). Both engines read Thai and English.")
     if len(text) > MAX_TEXT:
         raise BadRequest(f"The text is longer than {MAX_TEXT} characters", "Split it into several jobs.")
     voice = str(body.get("voice") or DEFAULTS["voice"]).strip()
-    if voice not in {v["id"] for v in list_voices()}:
-        raise BadRequest(f"Unknown voice '{voice}'", "List the voices with `voices`: " + ", ".join(v["id"] for v in list_voices()))
+    valid_voices = {v["id"] for v in list_voices()}
+    if engine == "drama3":
+        valid_voices.add("native")
+    if voice not in valid_voices:
+        raise BadRequest(f"Unknown voice '{voice}'", "List the voices with `voices`: " + ", ".join(sorted(valid_voices)))
     try:
         asked = body.get("speed")
         speed = float(asked) if asked not in (None, "") else ENGINE_DEFAULT_SPEED.get(engine, DEFAULTS["speed"])
@@ -398,11 +399,8 @@ def parse_params(body: dict) -> dict:
         raise BadRequest("speed must be a number", "0.8 (slower) to 1.2 (faster); 1.0 is natural.") from None
     if not SPEED_RANGE[0] <= speed <= SPEED_RANGE[1]:
         raise BadRequest(f"speed must be between {SPEED_RANGE[0]} and {SPEED_RANGE[1]}", "0.8 (slower) to 1.2 (faster); 1.0 is natural.")
-    if engine == "confucius4":
+    if engine == "drama3":
         speed = 1.0   # no speed control: one value, so a job never claims a speed the model did not apply
-    quality = str(body.get("quality") or DEFAULTS["quality"]).strip().casefold()
-    if quality not in ("fast", "balanced"):
-        raise BadRequest("quality must be fast or balanced", "Only the F5 engine uses it: fast = nfe 16, one take; balanced = nfe 32.")
     design = parse_design(body.get("design"))
     if design and engine != "omnivoice":
         raise BadRequest("Voice design needs the OmniVoice engine", "Use --engine omnivoice, or pick a reference voice with --voice.")
@@ -414,7 +412,8 @@ def parse_params(body: dict) -> dict:
         raise BadRequest("seed must not be negative", "Use 0 or a positive whole number, or leave it empty for a random one.")
     name = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:MAX_NAME]
     return {"engine": engine, "text": text, "voice": voice, "speed": round(speed, 2), "name": name,
-            "quality": quality if engine == "f5" else None, "design": design or None, "seed": seed if design else None}
+            "design": design or None, "seed": seed if design else None,
+            "keep_pieces": bool(body.get("keep_pieces"))}
 
 
 def build_command(job: dict, outdir: Path) -> list[str]:
@@ -439,12 +438,11 @@ def build_command(job: dict, outdir: Path) -> list[str]:
         return cmd
     cmd = [*RUNNER, "--text-file", str(outdir / "script.txt"), "--name", (p["name"] or "script") + ".txt", "--engine", p["engine"],
            "--voice", p["voice"], "--speed", str(p["speed"]), "--out-dir", str(outdir), "--voices-dir", str(VOICES_DIR),
-           "--f5-dir", str(F5_DIR), "--omni-python", str(OMNI_PYTHON), "--omni-dir", str(OMNI_DIR),
-           "--c4-python", str(C4_PYTHON), "--c4-model", str(C4_MODEL), "--glossary", str(GLOSSARY)]
-    if p["quality"]:
-        cmd += ["--quality", p["quality"]]
+           "--omni-python", str(OMNI_PYTHON), "--omni-dir", str(OMNI_DIR), "--drama3-dir", str(DRAMA3_DIR)]
     if p["design"]:
         cmd += ["--design", p["design"], "--seed", str(p["seed"])]
+    if p.get("keep_pieces"):
+        cmd.append("--keep-pieces")
     return cmd
 
 
@@ -701,7 +699,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             self.send_json({"ok": False, "error": "Not found"}, 404)
             return
-        kinds = {".m4a": "audio/mp4", ".json": "application/json", ".txt": "text/plain; charset=utf-8", ".log": "text/plain; charset=utf-8"}
+        kinds = {".m4a": "audio/mp4", ".json": "application/json", ".js": "text/javascript; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".log": "text/plain; charset=utf-8"}
         start, end, status_code = 0, size - 1, 200
         match = re.match(r"bytes=(\d*)-(\d*)$", self.headers.get("Range") or "")
         if match and (match.group(1) or match.group(2)):
@@ -741,6 +739,7 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(urlparse(self.path).path)
         try:
             if path in ("/", "/index.html"):
+                IDLE.used()
                 raw = STATIC.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -749,6 +748,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(raw)
             elif path == "/api/status":
                 self.send_json(status())
+            elif path == "/models.js":
+                self.send_file(ROOT / "models.js")
+            elif path == "/api/models":
+                self.send_json(model_manager.overview())
             elif path == "/api/voices":
                 self.send_json({"ok": True, "voices": list_voices()})
             elif path == "/api/jobs":
@@ -777,6 +780,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
 
     def do_POST(self) -> None:
+        IDLE.used()
         path = unquote(urlparse(self.path).path)
         try:
             if path == "/api/jobs":
@@ -784,6 +788,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True, "job": public_job(job), "warnings": job["warnings"]})
             elif re.fullmatch(r"/api/jobs/[^/]+/cancel", path):
                 self.send_json({"ok": True, "job": public_job(cancel_job(path.split("/")[3]))})
+            elif path == "/api/models":
+                body = self.read_body()
+                if not model_manager.own_page(self.headers):
+                    raise BadRequest("Refused: this order came from another page", status=403)
+                with LOCK:
+                    busy = any(j["status"] in ("queued", "running") for j in JOBS.values())
+                answer = model_manager.request(body, busy=busy)
+                self.send_json(answer, 200 if answer["ok"] else 409)
             elif path == "/api/quit":
                 with LOCK:
                     busy = any(j["status"] == "running" for j in JOBS.values())
@@ -799,12 +811,25 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
 
 
+class LocalServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer without the host-name lookup: its server_bind() calls socket.getfqdn(), a network (DNS) lookup that can take
+    half a minute with a slow resolver; the studio talks to 127.0.0.1 and needs no name."""
+
+    def server_bind(self) -> None:
+        import socketserver
+
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = str(self.server_address[0]), int(self.server_address[1])
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     load_saved_jobs()
     threading.Thread(target=worker, daemon=True, name="voice-worker").start()
-    print(f"VoiceStudio at http://{HOST}:{PORT}  (outputs: {OUT})", flush=True)
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    print(f"HaloVoiceStudio at http://{HOST}:{PORT}  (outputs: {OUT})", flush=True)
+    server = LocalServer((HOST, PORT), Handler)
+    IDLE.watch(server, lambda: any(j["status"] in ("queued", "running") for j in list(JOBS.values())))
+    server.serve_forever()
 
 
 if __name__ == "__main__":

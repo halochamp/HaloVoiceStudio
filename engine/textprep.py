@@ -3,12 +3,12 @@
 VENDORED: this module is a verbatim copy (2026-11-15) of code the user wrote in three other places, assembled here so HaloVoiceStudio
 is self-contained (a standalone copy).  Fixes made there do not
 flow here; fix both if it matters.  Sources:
-  * tts_script.py   clean_document, expand_numbers, glossary, acronyms
+  * tts_script.py   clean_document, expand_numbers
     (+ repair_thai_orthographic_order from its pdf_to_text.py)
   * chunker.py                      Thai/English break finder (crfcut sentences, newmm words)
   * tts.py                          split_for_tts (piece sizing, Latin-word isolation)
   * text_to_speech.py  piece merging, pause table, language mix
-Runs in the vox_tts_v2 conda env (pythainlp needed for number words and Thai sentence/word breaks).
+Runs in the speech env (pythainlp needed for number words and Thai sentence/word breaks).
 """
 from __future__ import annotations
 
@@ -45,7 +45,15 @@ _BOLD_RE = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
 _ITALIC_STAR_RE = re.compile(r"(?<![*\w])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![*\w])")
 _ITALIC_UNDER_RE = re.compile(r"(?<![_\w])_(?=\S)([^_\n]+?)(?<=\S)_(?![_\w])")
 _STRIKE_RE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
-_HTML_TAG_RE = re.compile(r"</?[A-Za-z][^>]*>")
+# Drama-3 reading directions written on purpose: an English direction in square brackets ("[sad]", "[sighs]",
+# "[calmly, clear and steady]"), a scoped pair ("<whisper>...</whisper>") and a speaker switch ("<|speaker:1|>").
+# The cleaner keeps them; strip_voice_tags() removes them for engines that would read them aloud (OmniVoice).
+# Thai text in brackets is not a tag and is always read.
+_PAIRED_VOICE_TAGS = ("whisper", "fast", "slow", "soft", "emphasis", "forceful")
+_VOICE_TAG_RE = re.compile(
+    r"<\|speaker:\d+\|>|</?(?:" + "|".join(_PAIRED_VOICE_TAGS) + r")>|\[[A-Za-z][A-Za-z ,'\-]{0,58}\]"
+)
+_HTML_TAG_RE = re.compile(r"</?(?!(?:" + "|".join(_PAIRED_VOICE_TAGS) + r")>)[A-Za-z][^>]*>")
 _EMOJI_RE = re.compile(
     "[\U0001F000-\U0001FAFF☀-➿⬀-⯿︀-️​-‏⁠­]"
 )
@@ -61,7 +69,13 @@ def _strip_paiyannoi(text: str) -> str:
     return _PAIYANNOI_RE.sub("", _PAIYANNOI_ETC_RE.sub("และอื่น ๆ", text))
 
 
+def strip_voice_tags(text: str) -> str:
+    """Remove Drama-3 reading directions, for an engine that would speak them as words."""
+    return re.sub(r"[ \t]+", " ", _VOICE_TAG_RE.sub(" ", text)).strip()
+
+
 def _is_latin_dominant(text: str) -> bool:
+    text = _VOICE_TAG_RE.sub("", text)   # a tag's English letters do not make a Thai line "English"
     latin = len(_LATIN_RE.findall(text))
     thai = len(_THAI_RE.findall(text))
     return latin > thai
@@ -184,7 +198,8 @@ def clean_document(raw: str, *, markdown: bool = True) -> tuple[list[str], dict[
                 continue
         # Plain prose line: join a hard-wrapped Latin sentence, otherwise each
         # line is its own paragraph (Thai text is not hard-wrapped in practice).
-        if buffer and _is_latin_dominant(buffer[-1]) and not _TERMINAL_RE.search(buffer[-1]):
+        if (buffer and _is_latin_dominant(buffer[-1]) and not _TERMINAL_RE.search(buffer[-1])
+                and not _VOICE_TAG_RE.match(stripped)):   # a line opening with a direction/speaker is its own line
             buffer.append(line)
         else:
             flush()
@@ -201,106 +216,6 @@ def _plain_inline(text: str) -> str:
     text = repair_thai_orthographic_order(text)
     return _MULTISPACE_RE.sub(" ", text).strip()
 
-
-
-# ── fixed Thai readings for common English terms ────────────────────────────
-# The local LLM transliterates leftovers, but it is not reliable on the common
-# ones (measured: ChatGPT -> "แชลต์จีพีที", an extra ล that F5 then mispronounced).
-# A fixed table is applied first; the LLM only sees what is still Latin.  Users can
-# extend/override it with workspace/text_to_speech/glossary.json ({"Term": "คำอ่าน"}).
-DEFAULT_GLOSSARY: dict[str, str] = {
-    "ChatGPT": "แชตจีพีที", "GPT": "จีพีที", "OpenAI": "โอเพนเอไอ", "AI": "เอไอ", "API": "เอพีไอ",
-    "PDF": "พีดีเอฟ", "URL": "ยูอาร์แอล", "USB": "ยูเอสบี", "Excel": "เอ็กเซล", "PowerPoint": "พาวเวอร์พอยต์",
-    "Google": "กูเกิล", "Gmail": "จีเมล", "YouTube": "ยูทูบ", "Facebook": "เฟซบุ๊ก", "Instagram": "อินสตาแกรม",
-    "TikTok": "ติ๊กต็อก", "Telegram": "เทเลแกรม", "iPhone": "ไอโฟน", "iPad": "ไอแพด", "Android": "แอนดรอยด์",
-    "Windows": "วินโดวส์", "Python": "ไพธอน", "Wi-Fi": "ไวไฟ", "WiFi": "ไวไฟ", "SQL": "เอสคิวแอล",
-    "Claude": "คล็อด", "Gemini": "เจมินี", "ETF": "อีทีเอฟ", "GDP": "จีดีพี", "CPI": "ซีพีไอ", "IPO": "ไอพีโอ",
-    "ATM": "เอทีเอ็ม", "KPI": "เคพีไอ", "CEO": "ซีอีโอ", "HR": "เอชอาร์", "IT": "ไอที", "SMS": "เอสเอ็มเอส",
-    "QR": "คิวอาร์", "TV": "ทีวี", "PIN": "พิน", "OTP": "โอทีพี", "NFT": "เอ็นเอฟที", "Bitcoin": "บิตคอยน์",
-    # ALL-CAPS names people say as words, which the letter-by-letter rule would spell out
-    "NASA": "นาซา", "ASEAN": "อาเซียน", "FIFA": "ฟีฟ่า", "OPEC": "โอเปก", "COVID": "โควิด", "LINE": "ไลน์",
-    "UNESCO": "ยูเนสโก", "REIT": "รีท", "NATO": "นาโต", "WHO": "ดับเบิลยูเอชโอ", "UFO": "ยูเอฟโอ",
-    "kg": "กิโลกรัม", "km": "กิโลเมตร", "cm": "เซนติเมตร", "mm": "มิลลิเมตร", "GB": "กิกะไบต์",
-    "MB": "เมกะไบต์", "TB": "เทราไบต์", "USD": "ดอลลาร์สหรัฐ", "THB": "บาท",
-    # tech and platform brands
-    "Apple": "แอปเปิล", "Microsoft": "ไมโครซอฟท์", "Amazon": "อเมซอน", "Meta": "เมตา", "Netflix": "เน็ตฟลิกซ์",
-    "Spotify": "สปอติฟาย", "Uber": "อูเบอร์", "Grab": "แกร็บ", "Shopee": "ช้อปปี้", "Lazada": "ลาซาด้า",
-    "Tesla": "เทสลา", "Nvidia": "เอ็นวิเดีย", "Intel": "อินเทล", "Samsung": "ซัมซุง", "Huawei": "หัวเว่ย",
-    "Xiaomi": "เสียวหมี่", "Sony": "โซนี่", "Nintendo": "นินเทนโด", "PlayStation": "เพลย์สเตชัน", "Xbox": "เอกซ์บอกซ์",
-    "Zoom": "ซูม", "Slack": "สแล็ก", "Notion": "โนชั่น", "Figma": "ฟิกม่า", "Canva": "แคนวา", "Docker": "ด็อกเกอร์",
-    "GitHub": "กิตฮับ", "Linux": "ลินุกซ์", "Ubuntu": "อูบุนตู", "Chrome": "โครม", "Safari": "ซาฟารี",
-    "Firefox": "ไฟร์ฟอกซ์", "WhatsApp": "วอตส์แอป", "WeChat": "วีแชต", "Discord": "ดิสคอร์ด", "Twitter": "ทวิตเตอร์",
-    "Pinterest": "พินเทอเรสต์", "LinkedIn": "ลิงก์อิน", "Reddit": "เรดดิต", "Twitch": "ทวิช", "Binance": "ไบแนนซ์",
-    "Coinbase": "คอยน์เบส", "Ethereum": "อีเธอเรียม", "Blockchain": "บล็อกเชน", "Robinhood": "โรบินฮู้ด",
-    "Nasdaq": "แนสแด็ก", "Photoshop": "โฟโต้ช็อป", "Illustrator": "อิลลัสเตรเตอร์", "Outlook": "เอาต์ลุก",
-    "OneDrive": "วันไดรฟ์", "Dropbox": "ดรอปบอกซ์", "WordPress": "เวิร์ดเพรส", "Wikipedia": "วิกิพีเดีย",
-    "Siri": "ซิริ", "Alexa": "อเล็กซา", "Bluetooth": "บลูทูธ", "Copilot": "โคไพลอต", "Midjourney": "มิดเจอร์นีย์",
-    "DeepSeek": "ดีปซีก", "Anthropic": "แอนโทรปิก", "Yahoo": "ยาฮู", "Alibaba": "อาลีบาบา", "Tencent": "เทนเซนต์",
-    "Bloomberg": "บลูมเบิร์ก", "Reuters": "รอยเตอร์ส", "Forbes": "ฟอร์บส์", "Bing": "บิง",
-    "Tableau": "แทบโล", "Kubernetes": "คูเบอร์เนทีส", "Shazam": "ชาแซม", "Kindle": "คินเดิล", "Roblox": "โรบล็อกซ์",
-    "Fitbit": "ฟิตบิต", "Lazada": "ลาซาด้า", "Python": "ไพธอน",
-    # everyday loanwords written in Latin
-    "online": "ออนไลน์", "offline": "ออฟไลน์", "email": "อีเมล", "internet": "อินเทอร์เน็ต", "website": "เว็บไซต์",
-    "app": "แอป", "podcast": "พอดแคสต์", "startup": "สตาร์ทอัพ", "marketing": "มาร์เก็ตติ้ง", "content": "คอนเทนต์",
-    "blog": "บล็อก", "link": "ลิงก์", "click": "คลิก", "dividend": "ดิวิเดนด์", "index": "อินเด็กซ์",
-    # investing: people, firms, instruments
-    "Buffett": "บัฟเฟตต์", "Munger": "มังเกอร์", "Berkshire": "เบิร์กเชียร์", "Hathaway": "แฮทะเวย์",
-    "Bogle": "โบเกิล", "Vanguard": "แวนการ์ด", "Graham": "เกรแฮม", "Dalio": "ดาลิโอ", "Lynch": "ลินช์",
-    "Fed": "เฟด", "Powell": "พาวเวลล์", "Trump": "ทรัมป์", "Musk": "มัสก์", "Elon": "อีลอน", "Jobs": "จ็อบส์",
-    "Gates": "เกตส์", "Bezos": "เบโซส", "Zuckerberg": "ซักเคอร์เบิร์ก", "Warren": "วอร์เรน", "Charlie": "ชาร์ลี",
-    "SET": "เซ็ต", "SET50": "เซ็ตห้าสิบ", "SET100": "เซ็ตหนึ่งร้อย", "S&P": "เอสแอนด์พี", "Dow": "ดาว",
-}
-
-
-def apply_glossary(text: str, extra: dict[str, str] | None = None) -> tuple[str, int]:
-    """Replace whole-token Latin terms with their fixed Thai reading.  Longest
-    terms first so "ChatGPT" wins over "GPT"; case-insensitive for words, exact
-    for 1-3 letter acronyms so "it" in prose is never read as "ไอที"."""
-    table = dict(DEFAULT_GLOSSARY)
-    for term, reading in (extra or {}).items():
-        if isinstance(term, str) and isinstance(reading, str) and term.strip() and reading.strip():
-            table[term.strip()] = reading.strip()
-    count = 0
-    for term in sorted(table, key=len, reverse=True):
-        flags = 0 if (len(term) <= 3 and term.isupper()) else re.IGNORECASE
-        pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(term) + r"(?![A-Za-z0-9])", flags)
-        text, n = pattern.subn(table[term], text)
-        count += n
-    return text, count
-
-
-# ── acronyms and unknown English terms ──────────────────────────────────────
-# Order of resolution: fixed glossary -> acronym letter rule -> local 2B model.
-# The rule beats the model on acronyms (the 2B wrote "SCB" as "ซีซีบี"/"ส.ค.บ.").
-
-LETTER_NAMES = {
-    "A": "เอ", "B": "บี", "C": "ซี", "D": "ดี", "E": "อี", "F": "เอฟ", "G": "จี", "H": "เอช", "I": "ไอ",
-    "J": "เจ", "K": "เค", "L": "แอล", "M": "เอ็ม", "N": "เอ็น", "O": "โอ", "P": "พี", "Q": "คิว", "R": "อาร์",
-    "S": "เอส", "T": "ที", "U": "ยู", "V": "วี", "W": "ดับเบิลยู", "X": "เอ็กซ์", "Y": "วาย", "Z": "แซด",
-}
-_ACRONYM_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2,6})(?![A-Za-z])(\d*)")
-_LETTER_DIGIT_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z])(\d{1,3})(?![A-Za-z0-9])")
-_TERM_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-'’][A-Za-z0-9]+)*")
-
-
-def spell_acronyms(text: str) -> tuple[str, int]:
-    """ALL-CAPS runs of 2-6 letters (SCB, RMF, SET50) and letter+digit tags (v3)
-    are read letter by letter, the way Thai speakers read them."""
-    count = 0
-
-    def acronym(match: re.Match) -> str:
-        nonlocal count
-        count += 1
-        spoken = "".join(LETTER_NAMES[ch] for ch in match.group(1))
-        return f"{spoken} {match.group(2)}" if match.group(2) else spoken
-
-    def tag(match: re.Match) -> str:
-        nonlocal count
-        count += 1
-        return f"{LETTER_NAMES[match.group(1).upper()]} {match.group(2)}"
-
-    text = _ACRONYM_RE.sub(acronym, text)
-    return _LETTER_DIGIT_RE.sub(tag, text), count
 
 
 _NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
@@ -409,42 +324,6 @@ def expand_mai_yamok(text: str) -> tuple[str, int]:
     return "".join(out), count
 
 
-def find_unknown_terms(paragraphs: list[str]) -> list[str]:
-    """Unique Latin words still present, in order of first appearance."""
-    seen: dict[str, None] = {}
-    for paragraph in paragraphs:
-        for match in _TERM_RE.finditer(paragraph):
-            token = match.group()
-            if len(token) >= 2 and token not in seen:
-                seen[token] = None
-    return list(seen)
-
-
-def replace_terms(text: str, readings: dict[str, str]) -> str:
-    """Whole-token, case-exact replacement; longest terms first."""
-    if not readings:
-        return text
-    alternation = "|".join(re.escape(term) for term in sorted(readings, key=len, reverse=True))
-    pattern = re.compile(r"(?<![A-Za-z0-9])(?:" + alternation + r")(?![A-Za-z0-9])")
-    return pattern.sub(lambda m: readings[m.group()], text)
-
-
-_THAI_READING_RE = re.compile(r"^[\u0E01-\u0E4E ]{1,40}$")
-
-
-def clean_reading(term: str, reading: object) -> str | None:
-    """Accept a model-proposed Thai reading only if it is Thai letters and marks."""
-    if not isinstance(reading, str):
-        return None
-    candidate = unicodedata.normalize("NFC", _strip_paiyannoi(reading)).strip()
-    candidate = _MULTISPACE_RE.sub(" ", candidate)
-    if not _THAI_READING_RE.match(candidate) or not re.search(r"[\u0E01-\u0E2E]", candidate):
-        return None
-    if len(candidate) > 5 * len(term) + 8:
-        return None
-    return candidate
-
-
 # ═══ from chunker.py ══════════════════════════════════════════════
 _PARAGRAPH_BREAK_RE = re.compile(r"\n\s*\n")
 _SENTENCE_END_RE = re.compile(r"[.!?…][\"')\]]?(?=\s|$)")
@@ -480,7 +359,7 @@ def _find_break(
 
     `with_tier=True` returns (cut, boundary_kind): paragraph, sentence,
     clause, word, or forced. The cut offset itself is identical either way
-    (same _pick_break decision); naming the kind lets TTS give F5 a matching
+    (same _pick_break decision); naming the kind lets the speech job give it a matching
     breath pause without turning every clause into a separate short request."""
     limit = min(len(text), _HARD_CAP)
     window = text[:limit]
@@ -574,7 +453,7 @@ _LATIN_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.#'’/-]*[.,!?;:]*")
 _LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
 
 _MIN_ISOLATED_PIECE_CHARS = 5  # 2026-07-13: an isolated Latin token shorter
-# than this synthesizes as near-silence on F5-TH-V2 with zero surrounding
+# than this synthesizes as near-silence with zero surrounding
 # context — measured directly: a standalone "AI" (2 chars) request returned
 # audio with max amplitude 1/32767 (silent) at nfe_step 8, 16, and 32 alike,
 # while "GPT-5" (5 chars) and "OpenAI" (6 chars) synthesize audibly once
@@ -640,7 +519,7 @@ def _split_for_tts(
     `with_tiers=True` returns (piece, boundary_after) tuples instead —
     boundary_after names the splice that FOLLOWS the piece: paragraph,
     sentence, clause, word, forced, latin, or end. Piece texts are identical
-    either way; punctuation stays inside the F5 request that precedes it."""
+    either way; punctuation stays inside the request that precedes it."""
     pieces: list[tuple[str, str]] = []
     remaining = text.strip()
     while len(remaining) > target:
@@ -668,13 +547,11 @@ def _split_for_tts(
 
 
 # ═══ from text_to_speech.py ═══════════════════════
-_PIECE_TARGET = 120   # previously accepted F5 piece sizing (tts_slots.json: sub_chunk_target / window_min)
-_PIECE_WINDOW_MIN = 70
 _OMNI_PIECE_TARGET = 400   # OmniVoice takes whole paragraphs and puts its own pauses inside them
 _OMNI_PIECE_WINDOW_MIN = 200
-_SHORT_PIECE_CHARS = 25   # a piece this short has no context for F5's prosody (measured: "ได้เลย" failed 3/3 takes)
-_MERGED_PIECE_MAX = 150   # merge ceiling; 240-char pieces were rejected by listening (earlier pipeline), the CFM clamp is ~450
-# splice silence per boundary kind (ms): the earlier accepted f5_th_v2 slot, sentence/paragraph raised to the 420 ms chosen by A/B (2026-11-07)
+_SHORT_PIECE_CHARS = 25   # a piece this short has no context for the voice's prosody (measured: "ได้เลย" failed 3/3 takes)
+_MERGED_PIECE_MAX = 150   # merge ceiling; 240-char pieces were rejected by listening
+# splice silence per boundary kind (ms); 420 for a sentence or paragraph was chosen by an A/B listening test
 PAUSE_TABLE_MS = {"sentence": 420, "paragraph": 420, "clause": 180, "word": 40, "latin": 50}
 
 
@@ -706,45 +583,25 @@ def merge_short_pieces(rows: list[list[str]]) -> list[list[str]]:
     return out
 
 
-def prepare_f5(paragraphs: list[str], glossary: dict[str, str] | None = None) -> tuple[list[str], dict]:
-    """F5 reads Thai only: fixed glossary, then letter-by-letter acronyms (no model call).  Whatever Latin is left is counted in stats."""
-    stats = {"glossary": 0, "acronyms": 0, "terms": 0}
-    spoken = []
-    for paragraph in paragraphs:
-        text, hits = apply_glossary(paragraph, glossary)
-        stats["glossary"] += hits
-        text, hits = spell_acronyms(text)
-        stats["acronyms"] += hits
-        spoken.append(text)
-    stats["terms"] = len(find_unknown_terms(spoken))
-    return spoken, stats
-
-
-def plan_pieces(paragraphs: list[str], engine: str, glossary: dict[str, str] | None = None) -> tuple[list[dict], dict]:
+def plan_pieces(paragraphs: list[str]) -> tuple[list[dict], dict]:
     """Paragraphs -> [{"text", "boundary", "language"}] ready for a voice, plus prep stats.
 
-    OmniVoice (user decision 2026-11-15): English words stay as written and an English piece is flagged language="English";
-    Thai pieces get the repeated word for "ๆ" (it misreads the mark, 2026-11-16) and Thai number words (it misreads digits:
-    CER 10.1% -> 3.6%).  F5: glossary + acronyms, raw digits (A/B); "ๆ" untouched until F5 is shown to misread it."""
-    omni = engine == "omnivoice"
-    if omni:
-        spoken, stats = list(paragraphs), {"direct_english": True, "mai_yamok": 0, "numbers": 0}
-        for i, text in enumerate(spoken):
-            if is_english(text):
-                continue
-            text, n = expand_mai_yamok(text)
-            stats["mai_yamok"] += n
-            text, n = expand_numbers(text)
-            stats["numbers"] += n
-            spoken[i] = text
-    else:
-        spoken, stats = prepare_f5(paragraphs, glossary)
+    English words stay as written and an English piece is flagged language="English" (OmniVoice reads it directly); Thai pieces
+    get the repeated word for "ๆ" (it misreads the mark) and Thai number words (it misreads digits: CER 10.1% -> 3.6%)."""
+    spoken, stats = list(paragraphs), {"direct_english": True, "mai_yamok": 0, "numbers": 0}
+    for i, text in enumerate(spoken):
+        if is_english(text):
+            continue
+        text, n = expand_mai_yamok(text)
+        stats["mai_yamok"] += n
+        text, n = expand_numbers(text)
+        stats["numbers"] += n
+        spoken[i] = text
     pieces: list[dict] = []
     for paragraph in spoken:
-        rows = _split_for_tts(paragraph, _OMNI_PIECE_TARGET if omni else _PIECE_TARGET, not omni,
-                              window_min=_OMNI_PIECE_WINDOW_MIN if omni else _PIECE_WINDOW_MIN, with_tiers=True)
+        rows = _split_for_tts(paragraph, _OMNI_PIECE_TARGET, False, window_min=_OMNI_PIECE_WINDOW_MIN, with_tiers=True)
         rows = merge_short_pieces([[t, b] for t, b in rows if t.strip()])
         if rows:
             rows[-1][1] = "paragraph"
-        pieces.extend({"text": t, "boundary": b, "language": "English" if omni and is_english(t) else None} for t, b in rows)
+        pieces.extend({"text": t, "boundary": b, "language": "English" if is_english(t) else None} for t, b in rows)
     return pieces, stats

@@ -1,0 +1,4 @@
+SanookAi/drama-3-thai@52952cfa63894e1fa84208f5645982bd60fab72d|LICENSE|19685|733a32442087acbda12ecafe8e71eb8ee5890c89b50ce7ac4ea3777faa3c823e|~/Models/AudioStudio/drama3-thai/LICENSE
+SanookAi/drama-3-thai@52952cfa63894e1fa84208f5645982bd60fab72d|NOTICE.md|3940|5f535cc75d3a2bfbbcc682ea3430b8236624ab1e27dd103078fe0472e62bfb1d|~/Models/AudioStudio/drama3-thai/NOTICE.md
+SanookAi/drama-3-thai@52952cfa63894e1fa84208f5645982bd60fab72d|scripts/v2_core/pronunciation_dict.json|48803|5fced6d31ca4083c9675826ed30c8d6e578ace8ee62686ef21055c3ceff01a21|~/Models/AudioStudio/drama3-thai/scripts/v2_core/pronunciation_dict.json
+SanookAi/drama-3-thai@52952cfa63894e1fa84208f5645982bd60fab72d|scripts/v2_core/thai_frontend.py|42414|d1f84088c3c669dbb7816a6a5364886e6b9fdf5abc697eb321878f84a06cc03e|~/Models/AudioStudio/drama3-thai/scripts/v2_core/thai_frontend.py

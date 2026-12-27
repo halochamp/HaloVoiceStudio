@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-_SILENCE_PEAK = 2000  # int16 peak below this is F5's "collapsed to near-silence" mode (the original tts.py)
+_SILENCE_PEAK = 2000  # int16 peak below this is a take that "collapsed to near-silence"
 
 
 def wav_params(wav_bytes: bytes) -> wave._wave_params:

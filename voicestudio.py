@@ -4,7 +4,7 @@
 Standard library only; run it with any python3. It starts the local server if it is not running.
 Every command prints ONE JSON object on stdout (errors carry a `hint`); progress goes to stderr.
 
-    voicestudio.py say "สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด" [--engine omnivoice|f5|confucius4] [--voice default] [--speed 1.15] [--out a.m4a]
+    voicestudio.py say "สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด" [--engine drama3|omnivoice] [--voice default] [--speed 1.15] [--out a.m4a]
     voicestudio.py say "..." --design "female, young adult, low pitch" [--seed 7]    # OmniVoice designs a voice from traits (no clip needed)
     voicestudio.py say --file script.txt --engine omnivoice
     voicestudio.py wait <id>            # blocks at most 100 s per call: safe inside a 2-minute tool timeout; run it again
@@ -36,11 +36,13 @@ BASE = f"http://127.0.0.1:{PORT}"
 WAIT_SLICE = 100
 
 USAGE = """Usage (python3 voicestudio.py):
-  say "text" | say --file script.txt   [--engine omnivoice|f5|confucius4] [--voice ID] [--speed 0.8-1.2, default 1.15 omnivoice / 1.0 f5; ignored by confucius4] [--quality fast|balanced (f5)]
+  say "text" | say --file script.txt   [--engine drama3|omnivoice] [--voice ID] [--speed 0.8-1.2, default 1.15 omnivoice; ignored by drama3]
                                        [--design "gender, age, pitch, whisper, accent" --seed N (OmniVoice)] [--name LABEL] [--no-wait] [--timeout S] [--out FILE.m4a]
+                                       [--keep-pieces: also piece_NNNN.m4a per piece next to the job's audio.m4a (each paragraph is at least one piece)]
   wait <id> [--timeout S] [--out FILE.m4a]     blocks at most 100 s per call; repeat until status is done / error / cancelled
   job <id> | jobs | gallery [--limit N] | cancel <id> | voices | engines | status | stop
-  prep "text" | prep --file script.txt [--engine omnivoice|f5|confucius4] [--markdown]   show the exact pieces the voice model will read (no server, no GPU):
+  models [list]                                every model with size, state and progress; `models download|cancel|delete|use ID` (delete = to the Trash)
+  prep "text" | prep --file script.txt [--engine drama3|omnivoice] [--markdown]   show the exact pieces the voice model will read (no server, no GPU):
                                                check this before `say`, e.g. "ๆ" -> repeated word and digits -> Thai words for OmniVoice
   music "prompt" [--seconds 10-180] [--lyrics TEXT | --lyrics-file F] [--language en|th|..] [--seed N] [--fast] [--bits 32|16|8] [--name L] [--no-wait] [--out F.m4a]
                                                ACE-Step 1.5 (prompt in English works best; --fast skips the language model: less RAM/time, plainer plan;
@@ -48,16 +50,15 @@ USAGE = """Usage (python3 voicestudio.py):
   sfx "prompt" [--seconds 1-47] [--steps 10-200] [--negative TEXT] [--seed N] [--name L] [--no-wait] [--out F.m4a]
                                                sound effects / ambience (Stable Audio Open 1.0, English prompts, 100 steps take ~27 s whatever the length, 47 s max).
                                                Licence: Stability AI Community License; when you show or share the result, display "Powered by Stability AI"
-Engines: omnivoice = Thai + English (non-commercial licence, the default); confucius4 = Thai + English (Apache-2.0; better pacing, a voice judged worse by the maintainer's ears; no speed control, no voice design);
-         f5 = Thai only. Voices: `voices` (the same list as the Text to Speech tab).
+Engines: drama3 = Drama-3 Thai (default when it is installed): Thai + English, tone tags in brackets like [whispering], several speakers with <|speaker:1|>;
+         omnivoice = Thai + English, voice design, speed (non-commercial licence). Voices: `voices`. Download or delete models: `models`.
 Numbers: Thai text gets Thai number words automatically; English text keeps its digits (OmniVoice reads them in English).
 Repetition mark: OmniVoice gets "ๆ" written out ("ค่อยๆ" -> "ค่อยค่อย") because it misreads the mark; on-screen text can keep "ๆ".
 Design traits (one per group): gender male|female; age child|teenager|young adult|middle-aged|elderly; pitch very low|low|moderate|high|very high pitch;
 style whisper; accent american|british|australian|chinese|canadian|indian|korean|portuguese|russian|japanese accent. `engines` lists them."""
 
 HINTS = [
-    ("not ready", "`engines` shows why. Weights still downloading = wait (their progress is in `engines`); runner not installed = ask the user before installing anything."),
-    ("mostly English", "F5 reads Thai only: use --engine omnivoice for English or mixed text."),
+    ("not ready", "`models` lists what is on this Mac. Ask the user before `models download ID`: the files are big and each model has its own licence."),
     ("voice trait", "Use OmniVoice's own trait words, one per group, comma separated: see the design traits in `engines`."),
     ("Unknown voice", "List the voices with `voices` and pass one id with --voice."),
     ("text is required", "Give the words as an argument or with --file script.txt."),
@@ -184,15 +185,15 @@ def prep_text(args) -> dict:
         markdown = markdown or file.suffix.casefold() in {".md", ".markdown"}
     if not (text or "").strip():
         fail("prep needs text or --file")
-    if args.engine not in ("omnivoice", "f5", "confucius4"):
-        fail("--engine must be omnivoice, f5 or confucius4")
+    if args.engine not in ("drama3", "omnivoice"):
+        fail("--engine must be drama3 or omnivoice")
     envs = Path(os.environ.get("VOICESTUDIO_ENVS", Path(os.environ.get("VOICESTUDIO_AUDIO_MODELS", Path.home() / "Models/AudioStudio")) / "envs"))
     python = Path(os.environ.get("VOICESTUDIO_PYTHON", envs / "speech/bin/python"))
     if not python.exists():
         fail(f"the speech env python is missing: {python} (run ./install.sh)")
     code = ("import json, sys; sys.path.insert(0, sys.argv[1]); import textprep as t\n"
             "paras, counts = t.clean_document(sys.stdin.read(), markdown=sys.argv[3] == '1')\n"
-            "pieces, stats = t.plan_pieces(paras, 'f5' if sys.argv[2] == 'f5' else 'omnivoice')\n"   # Confucius4 plans pieces like OmniVoice
+            "pieces, stats = t.plan_pieces(paras)\n"
             "print(json.dumps({'status': 'ok', 'engine': sys.argv[2], 'stats': stats, 'cleaned': counts,"
             " 'text': ' '.join(p['text'] for p in pieces), 'pieces': pieces}, ensure_ascii=False))")
     proc = subprocess.run([str(python), "-I", "-c", code, str(ROOT / "engine"), args.engine, "1" if markdown else "0"],
@@ -211,10 +212,10 @@ def main() -> None:
     say.add_argument("--engine")
     say.add_argument("--voice")
     say.add_argument("--speed", type=float)
-    say.add_argument("--quality")
     say.add_argument("--design")
     say.add_argument("--seed", type=int)
     say.add_argument("--name")
+    say.add_argument("--keep-pieces", action="store_true")
     for name in ("music", "sfx"):
         slot = sub.add_parser(name, add_help=False)
         slot.add_argument("prompt")
@@ -243,13 +244,19 @@ def main() -> None:
     prep = sub.add_parser("prep", add_help=False)
     prep.add_argument("text", nargs="?")
     prep.add_argument("--file")
-    prep.add_argument("--engine", default="omnivoice")
+    prep.add_argument("--engine", default="drama3")
     prep.add_argument("--markdown", action="store_true")
+    mod = sub.add_parser("models", add_help=False)
+    mod.add_argument("action", nargs="?", default="list", choices=("list", "download", "cancel", "delete", "use"))
+    mod.add_argument("id", nargs="?")
     gal = sub.add_parser("gallery", add_help=False)
     gal.add_argument("--limit", type=int, default=20)
     args = parser.parse_args()
 
-    if args.cmd == "say":
+    if args.cmd == "models":
+        ensure_server()
+        result = {"status": "ok", **check(call("/api/models") if args.action == "list" else call("/api/models", {"action": args.action, "id": args.id or ""}))}
+    elif args.cmd == "say":
         text = args.text
         if args.file:
             file = Path(args.file).expanduser()
@@ -258,9 +265,11 @@ def main() -> None:
             text = file.read_text(encoding="utf-8-sig")
             args.name = args.name or file.stem
         body = {"text": text or ""}
-        for key in ("engine", "voice", "speed", "quality", "name", "design", "seed"):
+        for key in ("engine", "voice", "speed", "name", "design", "seed"):
             if getattr(args, key) is not None:
                 body[key] = getattr(args, key)
+        if args.keep_pieces:
+            body["keep_pieces"] = True
         result = submit(body, args)
     elif args.cmd in ("music", "sfx"):
         body = {"engine": "acestep" if args.cmd == "music" else "sao", "text": args.prompt}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Stands in for voice_runner.py in the server tests: same arguments, same stdout protocol, no models.
-FAKE_MODE: ok (default) | fail | slow (waits for SIGTERM) | refuse (exit 2 with a readable reason) | english-f5
+FAKE_MODE: ok (default) | fail | slow (waits for SIGTERM) | refuse (exit 2 with a readable reason)
 """
 import argparse
 import json
@@ -11,9 +11,10 @@ import time
 from pathlib import Path
 
 ap = argparse.ArgumentParser()
-for flag in ("--text-file", "--name", "--engine", "--quality", "--voice", "--design", "--seed", "--speed", "--out-dir", "--voices-dir", "--f5-dir",
-             "--omni-python", "--omni-dir", "--c4-python", "--c4-model", "--glossary"):
+for flag in ("--text-file", "--name", "--engine", "--voice", "--design", "--seed", "--speed", "--out-dir", "--voices-dir",
+             "--omni-python", "--omni-dir", "--drama3-dir"):
     ap.add_argument(flag)
+ap.add_argument("--keep-pieces", action="store_true")
 a = ap.parse_args()
 mode = os.environ.get("FAKE_MODE", "ok")
 
@@ -27,7 +28,7 @@ Path(a.out_dir, "args.json").write_text(json.dumps(vars(a)), encoding="utf-8")
 say("progress", {"stage": "read", "done": 0, "total": 0})
 say("progress", {"stage": "plan", "done": 0, "total": 3})
 if mode == "refuse":
-    say("ERROR", "This file is mostly English — the Thai F5 voice cannot read English.")
+    say("ERROR", "This voice cannot read the text.")
     sys.exit(2)
 if mode == "slow":
     signal.signal(signal.SIGTERM, lambda *_: (say("ERROR", "cancelled"), sys.exit(143)))

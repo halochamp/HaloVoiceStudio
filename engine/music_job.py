@@ -22,7 +22,7 @@ Exit 0 done, 2 refused (bad input / missing weights), 143 cancelled by SIGTERM, 
 
 Why a separate checkpoint folder (--run-dir): ACE-Step's own start-up copies the repo's modeling_*.py / configuration_*.py over the ones in the
 checkpoint folder when they differ (the Hugging Face copies are older).  Doing that inside the downloaded weights folder would change files the
-download watchdog verified byte by byte.  So the run dir holds symlinks to the big files and its OWN copies of the small .py/.json files.
+download verified byte by byte.  So the run dir holds symlinks to the big files and its OWN copies of the small .py/.json files.
 """
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def say(kind: str, payload) -> None:
 
 
 def resolve_dit(weights: Path, requested: str = "") -> str:
-    """acestep-v15-turbo (2B), the model `install.sh --music` downloads."""
+    """acestep-v15-turbo (2B), the model of the Models window."""
     if requested and requested not in DIT_CHOICES:
         raise Refused(f"Unknown ACE-Step model '{requested}': this studio runs {DIT}")
     return DIT

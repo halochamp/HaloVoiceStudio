@@ -13,8 +13,8 @@ header { padding:14px 22px; background:var(--card); border-bottom:1px solid var(
 header h1 { margin:0; font-size:19px; }
 header .badge { font-weight:600; background:#eef3ff; color:var(--accent); border-radius:6px; padding:2px 8px; font-size:13px; }
 header .lic { color:var(--muted); font-size:12.5px; flex:1 1 320px; }
-main { max-width:1180px; margin:18px auto; padding:0 16px; display:grid; grid-template-columns:minmax(300px,460px) 1fr; gap:18px; }
-@media (max-width:860px) { main { grid-template-columns:1fr; } }
+main { max-width:1180px; margin:18px auto; padding:0 16px; display:grid; grid-template-columns:minmax(300px,460px) minmax(0,1fr); gap:18px; }
+@media (max-width:860px) { main { grid-template-columns:minmax(0,1fr); } }
 .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
 .card h2 { margin:0 0 10px; font-size:15px; }
 label { display:block; font-size:13px; color:var(--muted); margin:10px 0 3px; }
@@ -43,8 +43,8 @@ audio { width:100%; margin-top:6px; }
 </head>
 <body>
 <header>
-  <h1>HaloVoiceStudio</h1><span class="badge">F5 · OmniVoice · Confucius4</span>
-  <span class="lic" id="license">อ่านข้อความเป็นเสียงไทย/อังกฤษด้วยโมเดลในเครื่อง · OmniVoice ใช้เชิงพาณิชย์ไม่ได้ (CC-BY-NC) ส่วน Confucius4 เป็น Apache-2.0 · เสียงตัวอย่างบางตัวใช้ส่วนตัวเท่านั้น (ดูหมายเหตุใต้ชื่อเสียง)</span>
+  <h1>HaloVoiceStudio</h1><span class="badge">Drama-3 · OmniVoice</span>
+  <span class="lic" id="license">อ่านข้อความเป็นเสียงไทย/อังกฤษด้วยโมเดลในเครื่อง · Drama-3: Built with Fish Audio · OmniVoice ใช้เชิงพาณิชย์ไม่ได้ (CC-BY-NC) · เสียงตัวอย่างบางตัวใช้ส่วนตัวเท่านั้น (ดูหมายเหตุใต้ชื่อเสียง)</span>
 </header>
 <main>
 <section>
@@ -63,12 +63,10 @@ audio { width:100%; margin-top:6px; }
     </div>
     <div class="muted" id="engine-note" style="margin-top:6px"></div>
     <div class="muted" id="voice-note"></div>
-    <label for="text">ข้อความ · ตัวเลขในประโยคไทยถูกแปลงเป็นคำอ่านไทยอัตโนมัติ · F5 อ่านเฉพาะไทย</label>
+    <label for="text">ข้อความ · ตัวเลขในประโยคไทยถูกแปลงเป็นคำอ่านไทยอัตโนมัติ</label>
     <textarea id="text" placeholder="สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด เพิ่มขึ้น 0.8 เปอร์เซ็นต์"></textarea>
     <div class="row">
       <div><label for="speed">ความเร็ว (0.8–1.2)</label><input id="speed" type="number" min="0.8" max="1.2" step="0.05" value="1.15"></div>
-      <div id="quality-box"><label for="quality">คุณภาพ (เฉพาะ F5)</label>
-        <select id="quality"><option value="balanced">balanced · nfe32 หลายเทค</option><option value="fast">fast · nfe16 เทคเดียว</option></select></div>
     </div>
     <label for="name">ชื่องาน (ไม่บังคับ)</label>
     <input id="name" maxlength="60" placeholder="เช่น narration-01">
@@ -115,7 +113,7 @@ audio { width:100%; margin-top:6px; }
   </div>
   <div class="card slots">
     <h2>เพลงและเสียงประกอบ</h2>
-    <div class="muted">ช่องเหล่านี้ใช้ได้เมื่อน้ำหนักโหลดครบและติดตั้งตัวรันแล้ว</div>
+    <div class="muted">ดาวน์โหลดได้ที่ปุ่ม โมเดล ด้านบน</div>
     <div id="slots"></div>
   </div>
 </section>
@@ -160,8 +158,8 @@ function renderStatus() {
   const select = $("engine"), keep = select.value;
   select.replaceChildren(...speech.map(([id, e]) => el("option", {value: id, disabled: !e.ready}, e.label + (e.ready ? "" : " (ยังไม่พร้อม)"))));
   select.value = keep && state.engines[keep]?.ready ? keep : (state.defaults.engine in state.engines && state.engines[state.defaults.engine].ready ? state.defaults.engine : (speech.find(([, e]) => e.ready) || [""])[0]);
-  // An optional engine that is not installed (F5) is only greyed out in the list; a red banner appears when NO speech engine can run.
-  if (!speech.some(([, e]) => e.ready)) speech.forEach(([, e]) => banner("err", e.label + " ใช้ไม่ได้: " + e.reason, e.hint));
+  // An engine that is not installed is only greyed out in the list; a banner appears when NO speech engine can run.
+  if (!speech.some(([, e]) => e.ready)) banner("warn", "ยังไม่มีโมเดลเสียงพูดที่พร้อมใช้", "กดปุ่ม โมเดล ด้านบน แล้วเลือกดาวน์โหลดหนึ่งตัว");
   if (state.big_models_up.length) banner("ok", "โมเดลใหญ่เปิดอยู่ (" + state.big_models_up.map(m => ":" + m.port).join(", ") + ") เสียงพูดใช้ร่วมกันได้ ไม่ต้องปิด");
   const music = state.engines.acestep, sfx = state.engines.sao;
   $("music-card").classList.toggle("hidden", !(music && music.ready));
@@ -171,8 +169,7 @@ function renderStatus() {
   Object.entries(state.engines).filter(([, e]) => e.kind !== "speech").forEach(([, e]) => {
     const box = el("div", {className: "s"});
     box.appendChild(el("b", {}, e.label + (e.kind === "music" ? " · เพลง" : " · เสียงประกอบ")));
-    const dl = e.download && e.download.total_gib ? " · โหลดแล้ว " + e.download.done_gib + "/" + e.download.total_gib + " GiB" : "";
-    box.appendChild(el("div", {className: "muted"}, (e.ready ? "พร้อมใช้ (การ์ด" + (e.kind === "music" ? "สร้างเพลง" : "สร้างเสียงประกอบ") + "ด้านบน)" : "ยังไม่พร้อม: " + e.reason) + dl));
+    box.appendChild(el("div", {className: "muted"}, (e.ready ? "พร้อมใช้ (การ์ด" + (e.kind === "music" ? "สร้างเพลง" : "สร้างเสียงประกอบ") + "ด้านบน)" : "ยังไม่ได้ดาวน์โหลด กดปุ่ม โมเดล ด้านบน")));
     if (e.license) box.appendChild(el("div", {className: "muted"}, "license: " + e.license));
     slots.appendChild(box);
   });
@@ -206,12 +203,12 @@ function designString() {
 function onEngine() {
   const id = $("engine").value, e = state.engines[id];
   $("engine-note").textContent = e ? e.about + " · license: " + e.license : "";
-  $("quality-box").classList.toggle("hidden", id !== "f5");
   $("vmode-box").classList.toggle("hidden", id !== "omnivoice");
   if (!$("speed").dataset.touched) $("speed").value = id === "omnivoice" ? "1.15" : "1.0";   // the engine's default until the user types one
-  $("speed").disabled = id === "confucius4";   // Confucius4 has no speed control: the job always reads at 1.0
-  $("speed").title = id === "confucius4" ? "Confucius4 ไม่มีตัวปรับความเร็ว" : "";
-  if (id === "confucius4") $("speed").value = "1.0";
+  const noSpeed = id === "drama3";
+  $("speed").disabled = noSpeed;   // Drama-3 has no speed control: the job always reads at 1.0
+  $("speed").title = noSpeed ? "โมเดลนี้ไม่มีตัวปรับความเร็ว" : "";
+  if (noSpeed) $("speed").value = "1.0";
   if (id !== "omnivoice") $("vmode").value = "ref";
   const design = $("vmode").value === "design";
   $("ref-box").classList.toggle("hidden", design);
@@ -269,7 +266,7 @@ async function go() {
   const design = $("engine").value === "omnivoice" && $("vmode").value === "design" ? designString() : "";
   if ($("vmode").value === "design" && $("engine").value === "omnivoice" && !design) { banner("warn", "เลือกลักษณะเสียงอย่างน้อยหนึ่งอย่างก่อน"); return; }
   const body = {engine: $("engine").value, voice: $("voice").value, text: $("text").value, speed: Number($("speed").value) || ($("engine").value === "omnivoice" ? 1.15 : 1), name: $("name").value,
-                quality: $("quality").value, design: design, seed: $("seed").value};
+                design: design, seed: $("seed").value};
   $("go").disabled = true;
   const resp = await api("/api/jobs", body);
   if (!resp.ok) { $("go").disabled = false; $("status-card").classList.remove("hidden"); $("status-title").textContent = "ส่งงานไม่ได้"; $("status-text").textContent = resp.error + (resp.hint ? " · " + resp.hint : ""); return; }
@@ -306,7 +303,8 @@ async function init() {
   voices = (await api("/api/voices")).voices || [];
   renderStatus(); renderDesign(); renderVoices(); loadGallery();
   if (state.running_job) { currentJob = state.running_job; poll(); }
-  setInterval(async () => { if (!currentJob) { state = await api("/api/status"); renderStatus(); } }, 15000);
+  const again = async () => { if (!currentJob) { state = await api("/api/status"); renderStatus(); } };
+  setInterval(again, 15000); window.addEventListener("halo-models", again);
 }
 $("speed").oninput = () => { $("speed").dataset.touched = "1"; };
 $("engine").onchange = onEngine; $("vmode").onchange = onEngine; $("voice").onchange = onVoice; $("go").onclick = go; $("text").oninput = updateEstimate;
@@ -314,5 +312,6 @@ $("m-go").onclick = goMusic; $("m-seconds").oninput = updateMusicEstimate; $("s-
 $("cancel").onclick = async () => { if (currentJob) await api("/api/jobs/" + currentJob + "/cancel", {}); };
 init();
 </script>
+<script src="/models.js"></script>
 </body>
 </html>

@@ -1,6 +1,5 @@
 #!/bin/bash
-# Double-click in Finder: installs HaloVoiceStudio (speech environments + OmniVoice weights; add --music / --sfx in Terminal for the rest).
+# Double-click in Finder: checks this Mac, gets HaloVoiceStudio ready and opens its page. Models are downloaded with the button on the page.
 cd "$(dirname "$0")" || exit 1
-./install.sh
-echo
-read -r -p "Press Return to close this window." _
+./install.sh || { read -r -p "Press Return to close this window." _; exit 1; }
+exec ./start.sh
