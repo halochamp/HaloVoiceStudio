@@ -7,7 +7,7 @@ and **sound effects** (Stable Audio Open 1.0). A web page at `http://127.0.0.1:8
 
 ## Features
 
-- **Speech**, two engines. **Drama-3 Thai** (the default) reads Thai and English, clones the voice of a 2-8 s reference clip, follows directions written in the text such as `[whispering, tense]`, and speaks several roles with `<|speaker:1|>`; four editions from 3.3 to 12.7 GB fit small and large Macs. **OmniVoice** adds a speed control and **designs a voice** from traits (gender, age, pitch, style, accent).
+- **Speech**, two engines. **Drama-3 Thai** (the default) reads Thai and English, clones the voice of a 2-8 s reference clip, follows directions written in the text such as `[whispering, tense]`, and speaks several roles with `<|speaker:1|>`; two editions, Turbo (6.4 GB) and Max (12.7 GB), fit smaller and larger Macs. **OmniVoice** adds a speed control and **designs a voice** from traits (gender, age, pitch, style, accent).
   Thai numbers become Thai words, pauses and loudness (-16 LUFS) are handled for you, output is `.m4a`. A built-in default voice (an AI-generated reference clip) works out of the box.
 - **Models window**: download, pause, delete (to the Trash) and choose models with buttons on the page. It shows size, RAM and licence of each one, says which edition fits your Mac, goes on where a download stopped and checks every big file.
 - **Music**: ACE-Step 1.5, 10-180 s clips, instrumental or with lyrics (Thai lyrics work with `--language th`); `--bits 32|16|8` trades quality for RAM; the models load part by part and hand memory back (peak about 14-22 GiB).
@@ -18,8 +18,8 @@ and **sound effects** (Stable Audio Open 1.0). A web page at `http://127.0.0.1:8
 
 ## Requirements
 
-- Apple Silicon Mac, macOS, `brew install uv ffmpeg` (without `uv` the studio keeps its own copy). RAM: 8 GB for the smallest Drama-3 edition, 16 GB for Pro, Turbo or OmniVoice, 32 GB+ for Drama-3 Max and music.
-- Disk: 3.5-13 GB for speech, 12 GB for music, 6 GB for sound effects. Install only what you use.
+- Apple Silicon Mac, macOS, `brew install uv ffmpeg` (without `uv` the studio keeps its own copy). RAM: 16 GB for Drama-3 Turbo or OmniVoice, 32 GB+ for Drama-3 Max and music.
+- Disk: 5-13 GB for speech, 12 GB for music, 6 GB for sound effects. Install only what you use.
 
 ## Install
 
@@ -30,7 +30,7 @@ cd HaloVoiceStudio
 ./start.sh              # opens the page: press "โมเดล" (Models), then "ดาวน์โหลด" (Download)
 ```
 
-Or double-click `Setup HaloVoiceStudio.command`, which does both. From the command line: `python3 voicestudio.py models`, then `models download|cancel|delete|use ID` (`drama3-max`, `drama3-pro`, `drama3-turbo`, `drama3-anygpu`, `omnivoice`, `ace-step`, `stable-audio`).
+Or double-click `Setup HaloVoiceStudio.command`, which does both. From the command line: `python3 voicestudio.py models`, then `models download|cancel|delete|use ID` (`drama3-max`, `drama3-turbo`, `omnivoice`, `ace-step`, `stable-audio`).
 Environments and weights live outside the repository under `~/Models/AudioStudio`. Stable Audio Open is gated: accept its licence on Hugging Face and paste a read token into the window (it is used once and not saved).
 
 ## Use it
@@ -57,7 +57,7 @@ Add your own reference voices as `voices/<id>/ref_voice.wav` (2-8 s, mono) + `re
 | `VOICESTUDIO_PORT` | `8097` | web page and API port |
 | `VOICESTUDIO_DRAMA3_DIR`, `VOICESTUDIO_OMNI_DIR` | inside the models folder | weights of the speech engines |
 | `VOICESTUDIO_PYTHON`, `VOICESTUDIO_OMNI_PYTHON`, `VOICESTUDIO_ACE_PYTHON`, `VOICESTUDIO_SAO_PYTHON` | inside `envs/` | interpreter of each env |
-| `VOICESTUDIO_DRAMA3` | the edition chosen in the window | `max`, `pro`, `turbo` or `anygpu` for this start only |
+| `VOICESTUDIO_DRAMA3` | the edition chosen in the window | `max` or `turbo` for this start only |
 | `VOICESTUDIO_BIG_PORTS` | empty | ports of other large local model servers: music jobs are refused while one is open |
 
 ## Tests

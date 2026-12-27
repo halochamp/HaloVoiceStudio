@@ -1160,12 +1160,12 @@ class Drama3EditionTests(unittest.TestCase):
         return done.stdout.strip()
 
     def test_the_choice_counts_while_it_is_installed_else_the_first_one_that_is(self) -> None:
-        both = ["drama3-max", "drama3-pro"]
+        both = ["drama3-max", "drama3-turbo"]
         self.assertEqual(self.edition(), "drama3-thai-max-12gb.gguf")
-        self.assertEqual(self.edition(["drama3-anygpu"]), "drama3-thai-anygpu-4gb.gguf")
+        self.assertEqual(self.edition(["drama3-turbo"]), "drama3-thai-turbo-8gb.gguf")
         self.assertEqual(self.edition(both), "drama3-thai-max-12gb.gguf")
-        self.assertEqual(self.edition(both, '{"drama3": "drama3-pro"}'), "drama3-thai-pro-8gb.gguf")
-        self.assertEqual(self.edition(["drama3-max"], '{"drama3": "drama3-pro"}'), "drama3-thai-max-12gb.gguf")
+        self.assertEqual(self.edition(both, '{"drama3": "drama3-turbo"}'), "drama3-thai-turbo-8gb.gguf")
+        self.assertEqual(self.edition(["drama3-max"], '{"drama3": "drama3-turbo"}'), "drama3-thai-max-12gb.gguf")
         self.assertEqual(self.edition(both, "not json"), "drama3-thai-max-12gb.gguf")
         self.assertEqual(self.edition(both, VOICESTUDIO_DRAMA3="turbo"), "drama3-thai-turbo-8gb.gguf")
 
@@ -1178,7 +1178,7 @@ class ModelsPage(unittest.TestCase):
         h.start()
         self.addCleanup(h.close)
         ids = [m["id"] for m in h.call("/api/models")[1]["models"]]
-        self.assertIn("drama3-anygpu", ids)
+        self.assertEqual([i for i in ids if i.startswith("drama3")], ["drama3-max", "drama3-turbo"])   # what audio.cpp reads on a Mac
         self.assertFalse([i for i in ids if "f5" in i or "confucius" in i])
         self.assertIn(b"/api/models", h.call("/models.js", raw=True)[1])
         self.assertIn(b"/models.js", h.call("/", raw=True)[1])

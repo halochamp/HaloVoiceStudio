@@ -2,7 +2,7 @@
 # install.sh — get HaloVoiceStudio ready on an Apple Silicon Mac.
 #
 #   ./install.sh                  check the system and list the models
-#   ./install.sh ID [ID ...]      ... and download models here in the Terminal: drama3-anygpu, omnivoice, ace-step, ...
+#   ./install.sh ID [ID ...]      ... and download models here in the Terminal: drama3-turbo, omnivoice, ace-step, ...
 #
 # The easy way to get models is the "โมเดล" button of the page: download, stop, delete, choose. The same from the command line:
 #   python3 voicestudio.py models          (then: models download|cancel|delete|use ID)
