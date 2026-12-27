@@ -31,7 +31,7 @@ FAKE_MUSIC = ROOT / "tests" / "fake_music.py"
 FAKE_SFX = ROOT / "tests" / "fake_sfx.py"
 FAKE_ACESTEP = ROOT / "tests" / "fake_acestep"   # a stand-in `acestep` package for engine/music_job.py
 CLI = ROOT / "voicestudio.py"
-ACE_PYTHON = Path.home() / "Models/AudioStudio/envs/acestep/bin/python"   # the uv env with MLX, only for the real-MLX quantize test
+ACE_PYTHON = Path.home() / "Models/AudioStudio/envs/acestep/bin/python"   # the uv env with torch and MLX that engine/music_job.py runs in (README, music)
 JOB_PYTHON = Path.home() / "Models/AudioStudio/envs/speech/bin/python"   # the env engine/ runs in (pythainlp, numpy, soundfile); made by install.sh
 
 
@@ -708,7 +708,7 @@ class MusicJobScript(unittest.TestCase):
             with self.assertRaises(mod.Refused):
                 mod.prepare_run_dir(w, Path(tmp) / "run2")
 
-    @unittest.skipUnless(JOB_PYTHON.is_file(), "the speech env (numpy) is not on this machine")
+    @unittest.skipUnless(ACE_PYTHON.is_file(), "the acestep env (torch, numpy) is not on this machine")
     def test_whole_run_with_a_fake_acestep(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -716,7 +716,7 @@ class MusicJobScript(unittest.TestCase):
             (tmp / "p.txt").write_text("calm piano", encoding="utf-8")
             (tmp / "l.txt").write_text("[verse]\nla", encoding="utf-8")
             env = {**os.environ, "PYTHONPATH": str(FAKE_ACESTEP), "FAKE_ACE_LOG": str(log)}
-            cmd = [str(JOB_PYTHON), str(ROOT / "engine" / "music_job.py"), "--text-file", str(tmp / "p.txt"), "--out-dir", str(out), "--weights-dir", str(w),
+            cmd = [str(ACE_PYTHON), str(ROOT / "engine" / "music_job.py"), "--text-file", str(tmp / "p.txt"), "--out-dir", str(out), "--weights-dir", str(w),
                    "--run-dir", str(tmp / "run"), "--seconds", "12", "--seed", "5", "--lyrics-file", str(tmp / "l.txt"), "--language", "en"]
             proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
             self.assertEqual(proc.returncode, 0, proc.stdout[-600:] + proc.stderr[-600:])
@@ -756,7 +756,7 @@ class MusicJobScript(unittest.TestCase):
             self.assertEqual((w / "acestep-v15-turbo" / "modeling_acestep_v15_turbo.py").read_text(encoding="utf-8"), "# original from the download\n")
             self.assertFalse((out / "raw").exists())  # the raw take is removed after mastering
             # no lyrics + --no-lm: instrumental, no language model loaded
-            cmd2 = [str(JOB_PYTHON), str(ROOT / "engine" / "music_job.py"), "--text-file", str(tmp / "p.txt"), "--out-dir", str(tmp / "out2"), "--weights-dir", str(w),
+            cmd2 = [str(ACE_PYTHON), str(ROOT / "engine" / "music_job.py"), "--text-file", str(tmp / "p.txt"), "--out-dir", str(tmp / "out2"), "--weights-dir", str(w),
                     "--run-dir", str(tmp / "run"), "--no-lm"]
             proc = subprocess.run(cmd2, env=env, capture_output=True, text=True, timeout=120)
             self.assertEqual(proc.returncode, 0, proc.stdout[-600:] + proc.stderr[-600:])
@@ -765,7 +765,7 @@ class MusicJobScript(unittest.TestCase):
             self.assertFalse(seen["lm_loaded_at_dit"])
             self.assertFalse(json.loads((tmp / "out2" / "report.json").read_text(encoding="utf-8"))["stats"]["lm_released"])
 
-    @unittest.skipUnless(JOB_PYTHON.is_file(), "the speech env (numpy) is not on this machine")
+    @unittest.skipUnless(ACE_PYTHON.is_file(), "the acestep env (torch, numpy) is not on this machine")
     def test_bits_16_and_8_load_bfloat16_and_8_warns_when_there_is_no_mlx_decoder(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -774,7 +774,7 @@ class MusicJobScript(unittest.TestCase):
             env = {**os.environ, "PYTHONPATH": str(FAKE_ACESTEP), "FAKE_ACE_LOG": str(log)}
 
             def run(bits: str, out: str):
-                cmd = [str(JOB_PYTHON), str(ROOT / "engine" / "music_job.py"), "--text-file", str(tmp / "p.txt"), "--out-dir", str(tmp / out),
+                cmd = [str(ACE_PYTHON), str(ROOT / "engine" / "music_job.py"), "--text-file", str(tmp / "p.txt"), "--out-dir", str(tmp / out),
                        "--weights-dir", str(w), "--run-dir", str(tmp / "run"), "--bits", bits, "--no-lm"]
                 return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
 
@@ -823,14 +823,14 @@ class MusicJobScript(unittest.TestCase):
             replay.generate_with_stop_condition(**{**asked, "cfg_scale": 1.0})
         self.assertEqual(replay.used, 1)
 
-    @unittest.skipUnless(JOB_PYTHON.is_file(), "the speech env (numpy) is not on this machine")
+    @unittest.skipUnless(ACE_PYTHON.is_file(), "the acestep env (torch, numpy) is not on this machine")
     def test_refusals_exit_2_and_generation_failure_exit_1(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             w = self.make_weights(tmp)
             (tmp / "p.txt").write_text("calm piano", encoding="utf-8")
             env = {**os.environ, "PYTHONPATH": str(FAKE_ACESTEP), "FAKE_ACE_LOG": str(tmp / "ace.log")}
-            base = [str(JOB_PYTHON), str(ROOT / "engine" / "music_job.py"), "--text-file", str(tmp / "p.txt"), "--out-dir", str(tmp / "out"),
+            base = [str(ACE_PYTHON), str(ROOT / "engine" / "music_job.py"), "--text-file", str(tmp / "p.txt"), "--out-dir", str(tmp / "out"),
                     "--weights-dir", str(w), "--run-dir", str(tmp / "run")]
             short = subprocess.run([*base, "--seconds", "3"], env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(short.returncode, 2)
