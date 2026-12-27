@@ -31,7 +31,7 @@ FAKE_MUSIC = ROOT / "tests" / "fake_music.py"
 FAKE_SFX = ROOT / "tests" / "fake_sfx.py"
 FAKE_ACESTEP = ROOT / "tests" / "fake_acestep"   # a stand-in `acestep` package for engine/music_job.py
 CLI = ROOT / "voicestudio.py"
-ACE_PYTHON = Path.home() / "Models/AudioStudio/envs/acestep/bin/python"   # the uv env with torch and MLX that engine/music_job.py runs in (README, music)
+ACE_PYTHON = Path.home() / "Models/AudioStudio/envs/acestep/bin/python"   # the uv env with torch and MLX that engine/music_job.py runs in
 JOB_PYTHON = Path.home() / "Models/AudioStudio/envs/speech/bin/python"   # the env engine/ runs in (pythainlp, numpy, soundfile); made by install.sh
 
 
