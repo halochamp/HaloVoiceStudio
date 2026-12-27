@@ -201,12 +201,12 @@ def describe(m: dict, ram: float) -> dict:
         state = dl["state"]
     else:
         state = "missing"
-    weights = [pid for pid, p in parts_of(m) if p["kind"] != "env"]
+    own = [p for pid, p in parts_of(m) if p["kind"] != "env" and pid not in needed_by_others(m["id"])]
     row = {k: m.get(k) for k in ("id", "title", "about", "license", "license_url", "notice", "warning", "gated", "ram_gib", "choice")}
     row.update(state=state, size_gb=round(total / GB, 1), to_download_gb=round(max(fetched, 0) / GB, 1), to_download_exact=max(fetched, 0),
                percent=round(100 * have / total, 1) if total else 100.0, step=dl.get("step") if state in ACTIVE else None,
                error=dl.get("error") if state == "error" else None, hint=dl.get("hint") if state == "error" else None,
-               can_delete=state not in ACTIVE and any(sizes(model_list.PARTS[pid])[0] for pid in weights),
+               can_delete=state not in ACTIVE and any(paths_of(p) for p in own),
                in_use=bool(m.get("choice")) and chosen(m["choice"]) == m["id"],
                too_big=bool(ram and m.get("ram_gib") and m["ram_gib"] > ram * 0.8),
                where=m.get("where") and str(Path(model_list.place(m["where"])).expanduser()))
@@ -436,6 +436,12 @@ def paths_of(part: dict) -> list[Path]:
     return [q for q in (Path(p) for p in part["remove"]) if q.exists()]
 
 
+def needed_by_others(mid: str) -> set[str]:
+    """Parts that another model, installed or downloading, still needs."""
+    others = [o for o in models() if o["id"] != mid and (installed(o) or read_state(o["id"])["state"] in ACTIVE)]
+    return {pid for o in others for pid in o["parts"]}
+
+
 def to_trash(folder: Path) -> None:
     """macOS itself moves it: a program may not write into ~/.Trash, and an outside disk has a Trash of its own."""
     if TRASH:
@@ -455,8 +461,7 @@ def delete(mid: str) -> dict:
     m = model(mid)
     if read_state(mid)["state"] in ACTIVE:
         raise Problem("The model is downloading", "Stop the download first.")
-    others = [o for o in models() if o["id"] != mid and (installed(o) or read_state(o["id"])["state"] in ACTIVE)]
-    needed = {pid for o in others for pid in o["parts"]}
+    needed = needed_by_others(mid)
     targets = [q for pid, p in parts_of(m) if pid not in needed for q in paths_of(p)]
     if not targets:
         return {"ok": True, "id": mid, "state": "missing", "freed_gb": 0, "trash": None, "note": "nothing on this Mac belongs to this model alone"}

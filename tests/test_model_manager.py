@@ -210,6 +210,7 @@ MODELS = [m("one", ["shared", "a"], choice="job", ram_gib=1), m("two", ["shared"
         self.assertFalse((self.models / "one").exists())
         self.assertTrue((self.models / "shared/small.txt").is_file(), "the other model needs it")
         self.assertEqual(self.row("two")["state"], "installed")
+        self.assertEqual((self.row("one")["can_delete"], self.row("two")["can_delete"]), (False, True), "only a shared part is left of it")
         in_trash = list(self.trash.iterdir())
         self.assertEqual(len(in_trash), 1)
         self.assertTrue(in_trash[0].name.startswith("TestStudio one "))
