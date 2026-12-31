@@ -647,16 +647,16 @@ class MusicJobScript(unittest.TestCase):
 
     def make_weights(self, tmp: Path) -> Path:
         w = tmp / "weights"
-        for folder in ("vae", "Qwen3-Embedding-0.6B", "acestep-5Hz-lm-1.7B", "acestep-v15-turbo"):
+        for folder in ("vae", "Qwen3-Embedding-0.6B", "acestep-5Hz-lm-1.7B", "acestep-v15-xl-turbo"):
             (w / folder).mkdir(parents=True)
         (w / "vae" / "diffusion_pytorch_model.safetensors").write_bytes(b"v")
         (w / "Qwen3-Embedding-0.6B" / "model.safetensors").write_bytes(b"q")
         (w / "acestep-5Hz-lm-1.7B" / "model.safetensors").write_bytes(b"l")
-        turbo = w / "acestep-v15-turbo"
+        turbo = w / "acestep-v15-xl-turbo"
         (turbo / "model.safetensors").write_bytes(b"MODEL")
         (turbo / "silence_latent.pt").write_bytes(b"S")
         (turbo / "config.json").write_text("{}", encoding="utf-8")
-        (turbo / "modeling_acestep_v15_turbo.py").write_text("# original from the download\n", encoding="utf-8")
+        (turbo / "modeling_acestep_v15_xl_turbo.py").write_text("# original from the download\n", encoding="utf-8")
         (w / "config.json").write_text("{}", encoding="utf-8")
         return w
 
@@ -679,14 +679,13 @@ class MusicJobScript(unittest.TestCase):
             seen.append(job["percent"])
         self.assertEqual(seen, sorted(seen), seen)
 
-    def test_the_2b_is_the_only_model_and_another_name_is_refused(self):
+    def test_there_is_one_music_model_and_another_name_is_refused(self):
         mod = self.load_module()
-        with tempfile.TemporaryDirectory() as tmp:
-            w = self.make_weights(Path(tmp))
-            self.assertEqual(mod.resolve_dit(w), "acestep-v15-turbo")
-            self.assertEqual(mod.resolve_dit(w, "acestep-v15-turbo"), "acestep-v15-turbo")
+        for name in ("", "xl", "4B", "acestep-v15-xl-turbo"):
+            self.assertEqual(mod.resolve_dit(name), "acestep-v15-xl-turbo")
+        for name in ("turbo", "acestep-v15-turbo", "another-model"):
             with self.assertRaises(mod.Refused):
-                mod.resolve_dit(w, "another-model")
+                mod.resolve_dit(name)
 
     def test_run_dir_links_weights_and_copies_code_so_the_download_is_never_written(self):
         mod = self.load_module()
@@ -695,15 +694,15 @@ class MusicJobScript(unittest.TestCase):
             mod.prepare_run_dir(w, run)
             mod.prepare_run_dir(w, run)  # idempotent
             self.assertTrue((run / "vae").is_symlink() and (run / "acestep-5Hz-lm-1.7B").is_symlink())
-            turbo = run / "acestep-v15-turbo"
+            turbo = run / "acestep-v15-xl-turbo"
             self.assertFalse(turbo.is_symlink())
             self.assertTrue((turbo / "model.safetensors").is_symlink() and (turbo / "silence_latent.pt").is_symlink())
-            self.assertFalse((turbo / "modeling_acestep_v15_turbo.py").is_symlink())
+            self.assertFalse((turbo / "modeling_acestep_v15_xl_turbo.py").is_symlink())
             self.assertFalse((turbo / "config.json").is_symlink())
-            (turbo / "modeling_acestep_v15_turbo.py").write_text("# rewritten\n", encoding="utf-8")  # what ACE-Step does at start-up
-            self.assertEqual((w / "acestep-v15-turbo" / "modeling_acestep_v15_turbo.py").read_text(encoding="utf-8"), "# original from the download\n")
+            (turbo / "modeling_acestep_v15_xl_turbo.py").write_text("# rewritten\n", encoding="utf-8")  # what ACE-Step does at start-up
+            self.assertEqual((w / "acestep-v15-xl-turbo" / "modeling_acestep_v15_xl_turbo.py").read_text(encoding="utf-8"), "# original from the download\n")
             mod.prepare_run_dir(w, run)  # a second prepare keeps the rewritten code, the weights stay linked
-            self.assertEqual((turbo / "modeling_acestep_v15_turbo.py").read_text(encoding="utf-8"), "# rewritten\n")
+            self.assertEqual((turbo / "modeling_acestep_v15_xl_turbo.py").read_text(encoding="utf-8"), "# rewritten\n")
             (w / "vae").rename(w / "vae_gone")
             with self.assertRaises(mod.Refused):
                 mod.prepare_run_dir(w, Path(tmp) / "run2")
@@ -727,7 +726,7 @@ class MusicJobScript(unittest.TestCase):
             self.assertEqual((report["lyrics"], report["stats"]["steps"], report["stats"]["lm"]), ("[verse]\nla", 8, True))
             self.assertTrue(report["stats"]["lm_released"])
             self.assertEqual((report["stats"]["bits"], report["stats"]["quant"]), (32, None))
-            self.assertEqual(json.loads(log.read_text(encoding="utf-8"))["dtype"], "torch.float32")  # untouched by default
+            self.assertEqual(json.loads(log.read_text(encoding="utf-8"))["dtype"], "torch.bfloat16")   # the checkpoint's own precision
             seen = json.loads(log.read_text(encoding="utf-8"))
             self.assertEqual((seen["offline"], seen["lm_backend"], seen["lm"], seen["backend"], seen["llm_given"]), ("1", "mlx", "acestep-5Hz-lm-1.7B", "mlx", True))
             self.assertEqual((seen["params"]["duration"], seen["params"]["seed"], seen["params"]["instrumental"], seen["params"]["thinking"]), (12.0, 5, False, True))
@@ -753,7 +752,7 @@ class MusicJobScript(unittest.TestCase):
             self.assertEqual(keep.returncode, 0, keep.stdout[-600:] + keep.stderr[-600:])
             self.assertTrue(json.loads(log.read_text(encoding="utf-8"))["lm_loaded_at_dit"])
             self.assertFalse(json.loads((out / "report.json").read_text(encoding="utf-8"))["stats"]["lm_released"])
-            self.assertEqual((w / "acestep-v15-turbo" / "modeling_acestep_v15_turbo.py").read_text(encoding="utf-8"), "# original from the download\n")
+            self.assertEqual((w / "acestep-v15-xl-turbo" / "modeling_acestep_v15_xl_turbo.py").read_text(encoding="utf-8"), "# original from the download\n")
             self.assertFalse((out / "raw").exists())  # the raw take is removed after mastering
             # no lyrics + --no-lm: instrumental, no language model loaded
             cmd2 = [str(ACE_PYTHON), str(ROOT / "engine" / "music_job.py"), "--text-file", str(tmp / "p.txt"), "--out-dir", str(tmp / "out2"), "--weights-dir", str(w),
@@ -785,7 +784,7 @@ class MusicJobScript(unittest.TestCase):
                 stats = json.loads((tmp / f"o{bits}" / "report.json").read_text(encoding="utf-8"))["stats"]
                 self.assertEqual(stats["bits"], bits)
                 if bits == 16:
-                    self.assertIsNone(stats["quant"])
+                    self.assertEqual(stats["quant"], {"applied": True, "mlx_dit_dtype": "bfloat16"})
                     self.assertNotIn("8-bit step skipped", proc.stdout)
                 else:  # the fake has no MLX decoder: the job still finishes in bfloat16 and says so
                     self.assertFalse(stats["quant"]["applied"])
@@ -874,11 +873,11 @@ class MusicJobScript(unittest.TestCase):
             short = subprocess.run([*base, "--seconds", "3"], env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(short.returncode, 2)
             self.assertIn("seconds must be between", short.stdout)
-            (w / "acestep-v15-turbo" / "model.safetensors").unlink()
+            (w / "acestep-v15-xl-turbo" / "model.safetensors").unlink()
             missing = subprocess.run(base, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(missing.returncode, 2)
             self.assertIn("incomplete", missing.stdout)
-            (w / "acestep-v15-turbo" / "model.safetensors").write_bytes(b"MODEL")
+            (w / "acestep-v15-xl-turbo" / "model.safetensors").write_bytes(b"MODEL")
             failed = subprocess.run(base, env={**env, "FAKE_ACE_FAIL": "1"}, capture_output=True, text=True, timeout=60)
             self.assertEqual(failed.returncode, 1)
             # stage 1 (the language-model process) fails: its own reason is the LAST error line (the server keeps the last one)
@@ -1244,9 +1243,9 @@ class RealMusic(unittest.TestCase):
         try:
             state = h.call("/api/status")[1]["engines"]["acestep"]
             self.assertTrue(state["ready"], state)
-            # the 2B at 8 and 32 bit, low-RAM parts (2026-11-27, 30 s: 13.8 / 16.7 GiB)
-            for bits, limit in ((8, 16.0), (32, 19.0)):
-                model = "acestep-v15-turbo"
+            # 8 and 32 bit (32 bit reads its layers from the SSD)
+            for bits, limit in ((8, 17.0), (32, 11.0)):
+                model = "acestep-v15-xl-turbo"
                 job = h.wait(h.submit(engine="acestep", text="calm piano, slow, 70 bpm", seconds=10, seed=1, lm=True, bits=bits)["id"], timeout=400)
                 self.assertEqual(job["status"], "done", job.get("error"))
                 self.assertAlmostEqual(job["duration_sec"], 10.0, delta=0.5)

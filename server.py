@@ -328,7 +328,7 @@ def parse_music(body: dict, engine: str) -> dict:
         bits = 0
     if bits not in MUSIC_BITS_CHOICES:
         raise BadRequest(f"bits must be one of {', '.join(map(str, MUSIC_BITS_CHOICES))}",
-                         "32 = highest quality and least RAM (default: its layers are read from the SSD), 16 = bfloat16, 8 = bfloat16 + 8-bit DiT: a little faster, about 3 GiB more RAM. 4 bit was tested and drifts too far from the original sound.")
+                         "32 = highest quality and least RAM (default: its layers are read from the SSD), 16 = bfloat16, 8 = bfloat16 + 8-bit DiT: no faster on long songs, about 6 GiB more RAM. 4 bit was tested and drifts too far from the original sound.")
     name = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:MAX_NAME]
     return {"engine": engine, "text": text, "lyrics": lyrics, "seconds": round(seconds, 1), "language": language, "seed": seed, "name": name,
             "lm": str(body.get("lm", "true")).casefold() not in ("false", "0", "no"), "bits": bits}

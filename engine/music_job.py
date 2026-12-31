@@ -8,7 +8,7 @@ Low-RAM by default, each part loaded when needed and handed back when done:
   stage 2 (this process): the DiT, with the plan replayed (ReplayLM).  At 32 bit its layers stay on the SSD and are read one by one
           (music_stream.py; VOICESTUDIO_ACE_SSD=0 = all in RAM); the text encoder is dropped before the diffusion, the DiT and the prompt
           encoders before the VAE decode, which works in small pieces.
-Measured 2026-12-31 (peak GiB, 32 bit, the same sound byte for byte): 30 s 9.5, 180 s 10.3; 16 and 8 bit 13.3 (only 32 bit reads its layers from the SSD).
+Measured 2026-12-31 (peak GiB, 32 bit, the same sound byte for byte): 30 s 29.7 -> 8.8, 240 s more than 40 (stopped) -> 9.0; 600 s 9.8.
 VOICESTUDIO_ACE_ONE_PROCESS=1 plans in this process; VOICESTUDIO_ACE_KEEP_PARTS=1
 keeps every part loaded (both = the old behaviour, for comparisons).  The same seed does NOT give the same piece twice (the language model's
 sampling is not reproducible here: two one-process runs, seed 777, waveform corr 0.03), so compare runs by their plans, not their waveforms.
@@ -43,8 +43,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-DIT = "acestep-v15-turbo"
-DIT_CHOICES = (DIT,)
+DIT = "acestep-v15-xl-turbo"
 LM = "acestep-5Hz-lm-1.7B"
 # ACE-Step takes 10-600 s.  The default top stays 180 s (the length measured and listened to); a longer piece needs `VOICESTUDIO_MUSIC_MAX_SECONDS` (hard cap 600)
 # AND stays under the memory guard below.
@@ -65,16 +64,16 @@ def say(kind: str, payload) -> None:
     print(f"\n[voicestudio] {kind} " + (payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)), flush=True)
 
 
-def resolve_dit(weights: Path, requested: str = "") -> str:
-    """acestep-v15-turbo (2B), the model of the Models window."""
-    if requested and requested not in DIT_CHOICES:
-        raise Refused(f"Unknown ACE-Step model '{requested}': this studio runs {DIT}")
+def resolve_dit(requested: str = "") -> str:
+    """acestep-v15-xl-turbo (4B), the model of the Models window."""
+    if requested.strip().casefold() not in ("", "xl", "xl-turbo", "4b", DIT):
+        raise Refused(f"Unknown ACE-Step model '{requested}': the only one is xl ({DIT})")
     return DIT
 
 
 def prepare_run_dir(weights: Path, run_dir: Path, dit_name: str = "") -> Path:
     """Build (or repair) run_dir/ so ACE-Step can find its checkpoints without ever writing into ``weights``.  Idempotent."""
-    dit_name = resolve_dit(weights, dit_name)
+    dit_name = resolve_dit(dit_name)
     if not (weights / dit_name / "model.safetensors").is_file():
         raise Refused(f"ACE-Step weights are incomplete: {weights / dit_name / 'model.safetensors'} is missing")
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -135,13 +134,13 @@ def release_lm_after_planning(llm) -> None:
     llm.generate_with_stop_condition = planned
 
 
-BITS_CHOICES = (32, 16, 8)   # 32 = as shipped; 16 = bfloat16 PyTorch part; 8 = that + 8-bit MLX DiT.  4 bit was rejected
+BITS_CHOICES = (32, 16, 8)   # 32 = as shipped (bfloat16 PyTorch part); 16 = bfloat16 PyTorch part + bfloat16 MLX DiT; 8 = that + 8-bit MLX DiT.  4 bit was rejected
 QUANT_GROUP = 64
 
 
 def bfloat16_dtype(handler_cls) -> None:
-    """ACE-Step sets the PyTorch model dtype to float32 on MPS inside initialize_service; turn that one assignment into bfloat16
-    (--bits 16 / 8).  Half the size of float32 with the same range: float16 overflowed to all-NaN latents (2026-11-27).  Tied to the
+    """ACE-Step sets the PyTorch model dtype to float32 on MPS inside initialize_service; turn that one assignment into bfloat16, the
+    checkpoint's own precision.  Half the size of float32 with the same range: float16 overflowed to all-NaN latents (2026-11-27).  Tied to the
     pinned ACE-Step commit: it patches ``handler_cls.dtype``."""
     import torch
 
@@ -349,14 +348,15 @@ def _free_torch() -> None:
 STREAMED = {"gib": 0.0}   # size of the PyTorch DiT decoder that stream_mlx_dit_conversion emptied
 
 
-def stream_mlx_dit_conversion(from_ssd: bool = False) -> bool:
+def stream_mlx_dit_conversion(as_bfloat16: bool = False, from_ssd: bool = False) -> bool:
     """Load the DiT so its decoder exists once, in MLX.  ACE-Step loads the whole PyTorch model onto the GPU, then copies every decoder tensor
     into its MLX DiT and keeps both; generation uses only the MLX one.  Two patches, both tied to the pinned ACE-Step commit:
       1. the PyTorch decoder stays on the CPU when ACE-Step moves the model to the GPU (``.to(mps)`` skips it).  Measured 2026-11-27: a decoder
          emptied ON the GPU was not handed back (torch 2.96 GiB in use, Metal driver still 24.25 GiB: PyTorch's MPS heaps stay fragmented);
       2. each decoder tensor is emptied right after it is copied into MLX, so the CPU copy shrinks while the MLX copy grows.
     The PyTorch decoder is then replaced by an empty module (release_torch_decoder); if the MLX DiT fails to initialise, main() stops instead of
-    running a half-empty PyTorch decoder.  Measured before these patches (load only): 19.98 GiB.
+    running a half-empty PyTorch decoder.  as_bfloat16 (--bits 16 / 8): build the MLX DiT in bfloat16 instead of float32, half the size;
+    the checkpoint IS bfloat16, so the weights are the same numbers.  Measured before these patches (load only): 31.12 GiB.
     Returns False (nothing patched) when this ACE-Step has no MLX DiT."""
     try:
         import mlx.core as mx
@@ -369,9 +369,6 @@ def stream_mlx_dit_conversion(from_ssd: bool = False) -> bool:
     real_from_pretrained = transformers.AutoModel.from_pretrained
 
     def from_pretrained(*args, **kwargs):
-        widen = from_ssd and kwargs.get("dtype") == torch.float32 and kwargs.get("trust_remote_code")
-        if widen:   # load it in the file's own bfloat16, widen what stays after the decoder layers are gone
-            kwargs["dtype"] = torch.bfloat16
         model = real_from_pretrained(*args, **kwargs)
         decoder = getattr(model, "decoder", None)
         if decoder is not None and hasattr(model, "detokenizer"):   # the ACE-Step DiT model (not the text encoder, which loads the same way)
@@ -379,8 +376,6 @@ def stream_mlx_dit_conversion(from_ssd: bool = False) -> bool:
                 for tensor in decoder.layers.parameters():
                     STREAMED["gib"] += tensor.numel() * tensor.element_size() / 2 ** 30
                     tensor.data = torch.empty(0, dtype=tensor.dtype)
-            if widen:
-                model.float()
             object.__setattr__(decoder, "_apply", lambda *_a, **_kw: decoder)   # .to(device / dtype) leaves the decoder on the CPU as loaded
         return model
 
@@ -408,6 +403,9 @@ def stream_mlx_dit_conversion(from_ssd: bool = False) -> bool:
                 if new_key.endswith(".weight"):
                     np_val = np_val.transpose(1, 2, 0)
             array = mx.array(np_val)
+            if as_bfloat16:
+                array = array.astype(mx.bfloat16)
+                mx.eval(array)   # MLX is lazy: without this every float32 source stays alive until the whole decoder is loaded
             weights.append((new_key, array))
             del np_val, array
             STREAMED["gib"] += tensor.numel() * tensor.element_size() / 2 ** 30
@@ -424,7 +422,7 @@ def stream_mlx_dit_conversion(from_ssd: bool = False) -> bool:
 def release_torch_decoder(dit) -> float:
     """ACE-Step converts the PyTorch DiT decoder into its native MLX decoder and keeps BOTH; generation uses only the MLX one.  Put an empty
     module in its place whose forward refuses with a clear reason (ACE-Step calls the PyTorch decoder only when MLX diffusion fails, and for
-    LoRA / lyric scoring, which HaloVoiceStudio does not use).  Measured 2026-11-27 (load only): decoder 5.87 GiB float32 twice (torch + MLX)."""
+    LoRA / lyric scoring, which HaloVoiceStudio does not use).  Measured 2026-11-27 (load only): decoder torch 7.77 GiB bfloat16 + MLX 15.53 GiB float32."""
     import torch
 
     decoder = getattr(getattr(dit, "model", None), "decoder", None)
@@ -520,11 +518,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=-1)
     ap.add_argument("--lyrics-file", default="")
     ap.add_argument("--language", default="unknown")
-    ap.add_argument("--dit", default="", choices=("", *DIT_CHOICES),
-                    help="ACE-Step DiT model: acestep-v15-turbo (2B), the only one")
+    ap.add_argument("--dit", default="", 
+                    help="ACE-Step DiT model: acestep-v15-xl-turbo (4B), the only one")
     ap.add_argument("--no-lm", action="store_true", help="skip the language model (less RAM and time, the DiT plans the song alone)")
     ap.add_argument("--bits", type=int, default=32, choices=BITS_CHOICES,
-                    help="model precision: 32 as shipped, 16 bfloat16, 8 bfloat16 + 8-bit MLX DiT")
+                    help="model precision: 32 as shipped (xl-turbo always bfloat16), 16 bfloat16, 8 bfloat16 + 8-bit MLX DiT")
     ap.add_argument("--_plan-only", default="", help=argparse.SUPPRESS)
     return ap.parse_args(argv)
 
@@ -551,7 +549,7 @@ def main() -> int:
             raise Refused("The prompt is empty")
         if not SECONDS_RANGE[0] <= a.seconds <= SECONDS_RANGE[1]:
             raise Refused(f"seconds must be between {SECONDS_RANGE[0]:g} and {SECONDS_RANGE[1]:g}")
-        dit_name = resolve_dit(Path(a.weights_dir), a.dit)
+        dit_name = resolve_dit(a.dit)
         run_dir = prepare_run_dir(Path(a.weights_dir), Path(a.run_dir), dit_name)
         # the weights are local: never let ACE-Step reach for Hugging Face / ModelScope, and use the MLX language model
         os.environ.update({"HF_HUB_OFFLINE": "1", "ACESTEP_CHECKPOINTS_DIR": str(run_dir), "ACESTEP_LM_BACKEND": "mlx",
@@ -595,18 +593,18 @@ def main() -> int:
         say("progress", {"stage": "load", "done": 0, "total": 0})
         from acestep.handler import AceStepHandler
         from acestep.inference import generate_music
-        from acestep.model_downloader import check_main_model_exists, check_model_exists
-        if a.bits < 32:
-            # bfloat16, never float16: float16 overflowed to all-NaN latents (measured 2026-11-27, 30 s with lyrics at --bits 8;
-            # without lyrics it passed).  bfloat16 is the same size with float32's range.
-            bfloat16_dtype(AceStepHandler)
+        from acestep import model_downloader
+        # ACE-Step counts its 2B model among the parts it cannot start without, and would download it; this studio has the 4B in its place
+        model_downloader.MAIN_MODEL_COMPONENTS[:] = [dit_name if name == "acestep-v15-turbo" else name for name in model_downloader.MAIN_MODEL_COMPONENTS]
+        # bfloat16, never float16: float16 overflowed to all-NaN latents (measured 2026-11-27, 30 s with lyrics, --bits 8 and 16)
+        bfloat16_dtype(AceStepHandler)
 
-        if not (check_main_model_exists(run_dir) and check_model_exists(dit_name, run_dir)):
+        if not model_downloader.check_main_model_exists(run_dir):
             raise Refused(f"ACE-Step finds its checkpoints incomplete in {run_dir}; it would try to download them, which HaloVoiceStudio never allows")
         t0 = time.time()
         # Low-RAM, part 2: the PyTorch DiT decoder stays on the CPU and is emptied while ACE-Step copies it into MLX
         from_ssd = a.bits == 32 and not KEEP_PARTS and os.environ.get("VOICESTUDIO_ACE_SSD", "1") != "0"
-        streamed = not KEEP_PARTS and stream_mlx_dit_conversion(from_ssd=from_ssd)
+        streamed = not KEEP_PARTS and stream_mlx_dit_conversion(as_bfloat16=a.bits < 32, from_ssd=from_ssd)
         if streamed and from_ssd:
             import music_stream
 
@@ -627,6 +625,15 @@ def main() -> int:
             if not ok:
                 raise RuntimeError(f"Language model did not load: {message}")
         quant = None
+        if a.bits == 16 and KEEP_PARTS and getattr(dit, "mlx_decoder", None) is not None:
+            import mlx.core as mx
+
+            dit.mlx_decoder.set_dtype(mx.bfloat16)   # ACE-Step builds its MLX DiT in float32 (15.5 GiB); bfloat16 is the checkpoint's own precision
+            mx.eval(dit.mlx_decoder.parameters())
+            mx.clear_cache()
+            quant = {"applied": True, "mlx_dit_dtype": "bfloat16"}
+        elif a.bits == 16:
+            quant = {"applied": True, "mlx_dit_dtype": "bfloat16"}   # built in bfloat16 by stream_mlx_dit_conversion
         if a.bits == 8:
             quant = quantize_mlx_dit(dit, bits=8)
             if not quant["applied"]:

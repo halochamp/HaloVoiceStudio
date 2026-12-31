@@ -10,7 +10,7 @@ and **sound effects** (Stable Audio Open 1.0). A web page at `http://127.0.0.1:8
 - **Speech**, two engines. **Drama-3 Thai** (the default) reads Thai and English, clones the voice of a 2-8 s reference clip, follows directions written in the text such as `[whispering, tense]`, and speaks several roles with `<|speaker:1|>`; two editions, Turbo (6.4 GB) and Max (12.7 GB), fit smaller and larger Macs. **OmniVoice** adds a speed control and **designs a voice** from traits (gender, age, pitch, style, accent).
   Thai numbers become Thai words, pauses and loudness (-16 LUFS) are handled for you, output is `.m4a`. A built-in default voice (an AI-generated reference clip) works out of the box.
 - **Models window**: download, pause, delete (to the Trash) and choose models with buttons on the page. It shows size, RAM and licence of each one, says which edition fits your Mac, goes on where a download stopped and checks every big file.
-- **Music**: ACE-Step 1.5, 10-180 s clips, instrumental or with lyrics (Thai lyrics work with `--language th`); the models load part by part and the largest one is read from the SSD layer by layer, so a song peaks at about 10 GiB (30-180 s, measured); `--bits 16|8` is a little faster and takes about 13 GiB.
+- **Music**: ACE-Step 1.5 XL Turbo (4B), 10-180 s clips, instrumental or with lyrics (Thai lyrics work with `--language th`); the models load part by part and the largest one is read from the SSD layer by layer, so a song peaks at about 9 GiB (30-180 s, measured); `--bits 16|8` takes about 15.5 GiB.
 - **Sound effects**: Stable Audio Open 1.0, up to 47 s of stereo ambience and effects (8.5 GiB).
 - One job at a time, one process per job: every model leaves RAM when its job ends. The CLI prints one JSON object per command and failures carry a `hint`.
 
@@ -19,7 +19,8 @@ and **sound effects** (Stable Audio Open 1.0). A web page at `http://127.0.0.1:8
 ## Requirements
 
 - Apple Silicon Mac, macOS, `brew install uv ffmpeg` (without `uv` the studio keeps its own copy). RAM: 16 GB for Drama-3 Turbo or OmniVoice, 24 GB for music, 32 GB+ for Drama-3 Max.
-- Disk: 5-13 GB for speech, 12 GB for music, 6 GB for sound effects. Install only what you use.
+- Disk: 5-13 GB for speech, 17 GB for music, 6 GB for sound effects. Install only what you use.
+- Updating from a version with the 2B music model: the Models window downloads the 4B (10 GB); `~/Models/AudioStudio/ACE-Step-1.5/acestep-v15-turbo` (4.8 GB) is no longer used and can be deleted.
 
 ## Install
 

@@ -42,7 +42,21 @@
   ส่วนที่ขอบกว่า 2 ตัวอักษรและไม่ใช่รูปแบบการเขียนคือคำที่ต้องไปฟังจริง
 
 
-## เพลง (ACE-Step 1.5) — วัดบนเครื่องนี้ 2026-11-16
+## เพลง: ACE-Step 1.5 XL Turbo (4B) — วัดบน Apple M5 48 GB, 2026-12-31
+
+โมเดลเพลงคือ `acestep-v15-xl-turbo` (4B) แทนรุ่น 2B เพราะเสียงใสกว่า และใช้ RAM น้อยกว่าเล็กน้อยที่ 32 bit
+
+| เพลงมีเนื้อร้อง, seed 7 | RAM peak | เวลารวมโหลด |
+|---|---|---|
+| 32 bit, 30 วินาที | 9.0 GiB | 37 s |
+| 32 bit, 180 วินาที | 9.2 GiB | 76 s |
+| 16 bit, 30 วินาที | 15.3 GiB | 33 s |
+| 8 bit, 30 / 180 วินาที | 15.3 / 15.6 GiB | 29 / 76 s |
+
+- ตัวรันของ ACE-Step นับรุ่น 2B เป็นชิ้นส่วนบังคับ (`MAIN_MODEL_COMPONENTS`) ถ้าไม่มีจะพยายามดาวน์โหลด `music_job.py` จึงใส่ 4B แทนในรายการนั้น
+- ไฟล์มาจาก `marcorez8/acestep-v15-xl-turbo-bf16` ล็อก commit และตรวจ sha256 ทุกไฟล์
+
+## เพลง (ACE-Step 1.5 รุ่น 2B ที่ใช้ก่อนหน้า) — วัดบนเครื่องนี้ 2026-11-16
 - โค้ด: `ace-step/ACE-Step-1.5` commit `ca1e85fe9430179831e6bc6be790c332190a3866` อยู่ที่ `~/Models/AudioStudio/src/ACE-Step-1.5` (ลงแบบ editable `--no-deps`); env uv Python 3.12 ที่ `~/Models/AudioStudio/envs/acestep`
   (torch 2.15.0, transformers 4.57.6, mlx 0.32.4, mlx-lm 0.29.1, torchcodec 0.17.0) สร้างซ้ำด้วย `engine/setup_acestep_env.sh`; weights = turbo DiT (8 steps ไม่มี CFG) + LM 1.7B (MLX) + VAE
 - **ห้ามชี้ ACESTEP_CHECKPOINTS_DIR เข้าโฟลเดอร์ weights ตรง ๆ**: ตอนเริ่ม ACE-Step เขียนทับ `modeling_acestep_v15_turbo.py` / `configuration_acestep_v15.py` ด้วยฉบับใน repo (ฉบับที่โหลดมาเก่ากว่า)

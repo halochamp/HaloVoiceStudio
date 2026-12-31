@@ -24,7 +24,7 @@ Output: `outputs/<id>/audio.m4a` (-16 LUFS), `report.json`, `script.txt`, `run.l
 
 ## Memory (measured on a 48 GB Mac)
 
-Drama-3 Max about 12 GiB (the smaller editions about the size of their file), OmniVoice worker about 3.9 GB; ACE-Step music about 10 GiB at 32 bit (loaded part by part: the language model plans in its own process first; the DiT's layers are read from the SSD, `engine/music_stream.py`), about 13 GiB with `--bits 16|8` (bfloat16, all in RAM); Stable Audio Open 8.5 GiB.
+Drama-3 Max about 12 GiB (the smaller editions about the size of their file), OmniVoice worker about 3.9 GB; ACE-Step music (XL Turbo, 4B) about 9 GiB at 32 bit (loaded part by part: the language model plans in its own process first; the DiT's layers are read from the SSD, `engine/music_stream.py`), about 15.5 GiB with `--bits 16|8` (bfloat16, all in RAM); Stable Audio Open 8.5 GiB.
 `VOICESTUDIO_BIG_PORTS=8085,8080` makes the server refuse music jobs while a large local model server listens there (off by default).
 
 ## Layout
