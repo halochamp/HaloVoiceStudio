@@ -5,9 +5,11 @@ Run it with the acestep env's python (~/Models/AudioStudio/envs/acestep, made wi
 Low-RAM by default, each part loaded when needed and handed back when done:
   stage 1 (its own process): the 5 Hz language model plans the song through ACE-Step's own generate_music, which is stopped right after
           the plan; the process exits, so every byte of the model is back before the DiT loads;
-  stage 2 (this process): the DiT, with the plan replayed (ReplayLM).  The PyTorch DiT decoder stays on the CPU and is emptied as it is
-          copied into ACE-Step's MLX DiT; the text encoder is dropped before the diffusion, the MLX DiT before the VAE decode.
-Measured 2026-11-27 (peak GiB, 32 bit; before -> after): 30 s 22.6 -> 16.7, 600 s 32.0 -> 21.9.  VOICESTUDIO_ACE_ONE_PROCESS=1 plans in this process; VOICESTUDIO_ACE_KEEP_PARTS=1
+  stage 2 (this process): the DiT, with the plan replayed (ReplayLM).  At 32 bit its layers stay on the SSD and are read one by one
+          (music_stream.py; VOICESTUDIO_ACE_SSD=0 = all in RAM); the text encoder is dropped before the diffusion, the DiT and the prompt
+          encoders before the VAE decode, which works in small pieces.
+Measured 2026-12-31 (peak GiB, 32 bit, the same sound byte for byte): 30 s 9.5, 180 s 10.3; 16 and 8 bit 13.3 (only 32 bit reads its layers from the SSD).
+VOICESTUDIO_ACE_ONE_PROCESS=1 plans in this process; VOICESTUDIO_ACE_KEEP_PARTS=1
 keeps every part loaded (both = the old behaviour, for comparisons).  The same seed does NOT give the same piece twice (the language model's
 sampling is not reproducible here: two one-process runs, seed 777, waveform corr 0.03), so compare runs by their plans, not their waveforms.
 
@@ -27,6 +29,7 @@ download verified byte by byte.  So the run dir holds symlinks to the big files 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import random
@@ -346,7 +349,7 @@ def _free_torch() -> None:
 STREAMED = {"gib": 0.0}   # size of the PyTorch DiT decoder that stream_mlx_dit_conversion emptied
 
 
-def stream_mlx_dit_conversion() -> bool:
+def stream_mlx_dit_conversion(from_ssd: bool = False) -> bool:
     """Load the DiT so its decoder exists once, in MLX.  ACE-Step loads the whole PyTorch model onto the GPU, then copies every decoder tensor
     into its MLX DiT and keeps both; generation uses only the MLX one.  Two patches, both tied to the pinned ACE-Step commit:
       1. the PyTorch decoder stays on the CPU when ACE-Step moves the model to the GPU (``.to(mps)`` skips it).  Measured 2026-11-27: a decoder
@@ -366,9 +369,18 @@ def stream_mlx_dit_conversion() -> bool:
     real_from_pretrained = transformers.AutoModel.from_pretrained
 
     def from_pretrained(*args, **kwargs):
+        widen = from_ssd and kwargs.get("dtype") == torch.float32 and kwargs.get("trust_remote_code")
+        if widen:   # load it in the file's own bfloat16, widen what stays after the decoder layers are gone
+            kwargs["dtype"] = torch.bfloat16
         model = real_from_pretrained(*args, **kwargs)
         decoder = getattr(model, "decoder", None)
         if decoder is not None and hasattr(model, "detokenizer"):   # the ACE-Step DiT model (not the text encoder, which loads the same way)
+            if from_ssd:
+                for tensor in decoder.layers.parameters():
+                    STREAMED["gib"] += tensor.numel() * tensor.element_size() / 2 ** 30
+                    tensor.data = torch.empty(0, dtype=tensor.dtype)
+            if widen:
+                model.float()
             object.__setattr__(decoder, "_apply", lambda *_a, **_kw: decoder)   # .to(device / dtype) leaves the decoder on the CPU as loaded
         return model
 
@@ -382,6 +394,8 @@ def stream_mlx_dit_conversion() -> bool:
         for n, key in enumerate(list(decoder.state_dict().keys())):
             tensor = tensors.get(key)
             if tensor is None or "rotary_emb" in key:
+                continue
+            if from_ssd and key.startswith("layers."):
                 continue
             np_val = tensor.detach().cpu().float().numpy()
             new_key = key
@@ -454,6 +468,10 @@ def watch_parts(dit, peak: list[float], parts: dict, released: dict) -> None:
         dit.mlx_decoder = None
         gc.collect()
         mx.clear_cache()
+        for name in ("encoder", "tokenizer", "detokenizer"):   # read the prompt and the lyrics; nothing after the diffusion asks them
+            if getattr(dit.model, name, None) is not None:
+                setattr(dit.model, name, None)
+        _free_torch()
 
     for method, before, after in (("_mlx_run_diffusion", before_diffusion, None), ("_mlx_vae_decode", before_vae, "vae_decode")):
         real = getattr(dit, method, None)
@@ -540,8 +558,8 @@ def main() -> int:
                            "TOKENIZERS_PARALLELISM": "false", "ACESTEP_PROJECT_ROOT": str(run_dir.parent)})
         peak = footprint_monitor()
         parts: dict = {}
-        cache_mib = int(os.environ.get("VOICESTUDIO_ACE_CACHE_MIB", "0") or 0)
-        if cache_mib > 0:  # low-RAM mode: cap MLX's buffer cache (same lever as HaloVideoStudio low_ram)
+        cache_mib = int(os.environ.get("VOICESTUDIO_ACE_CACHE_MIB") or (0 if KEEP_PARTS else 128))
+        if cache_mib > 0 and importlib.util.find_spec("mlx"):   # MLX kept 22 GiB of used buffers while decoding 28 s of sound
             import mlx.core as mx
 
             mx.set_cache_limit(cache_mib * 2 ** 20)
@@ -587,7 +605,12 @@ def main() -> int:
             raise Refused(f"ACE-Step finds its checkpoints incomplete in {run_dir}; it would try to download them, which HaloVoiceStudio never allows")
         t0 = time.time()
         # Low-RAM, part 2: the PyTorch DiT decoder stays on the CPU and is emptied while ACE-Step copies it into MLX
-        streamed = not KEEP_PARTS and stream_mlx_dit_conversion()
+        from_ssd = a.bits == 32 and not KEEP_PARTS and os.environ.get("VOICESTUDIO_ACE_SSD", "1") != "0"
+        streamed = not KEEP_PARTS and stream_mlx_dit_conversion(from_ssd=from_ssd)
+        if streamed and from_ssd:
+            import music_stream
+
+            music_stream.install(str(Path(a.weights_dir) / dit_name / "model.safetensors"))
         dit = AceStepHandler()
         message, ok = dit.initialize_service(project_root=str(run_dir.parent), config_path=dit_name, device="auto", offload_to_cpu=False)
         if not ok:
@@ -621,6 +644,10 @@ def main() -> int:
         if staged:
             llm = ReplayLM(plan)
         watch_parts(dit, peak, parts, released)
+        if not KEEP_PARTS and getattr(dit, "mlx_vae", None) is not None:
+            import music_stream
+
+            music_stream.decode_in_pieces(dit)
 
         params, config = build_generation(a, caption, lyrics, use_lm=use_lm)
 

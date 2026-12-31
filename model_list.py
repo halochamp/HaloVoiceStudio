@@ -63,7 +63,7 @@ MODELS = [
     {"id": "omnivoice", "title": "OmniVoice", "about": "เสียงพูดไทย/อังกฤษ ปรับความเร็วได้ และออกแบบเสียงใหม่จากคำบรรยายได้", "ram_gib": 5,
      "parts": ["env-speech", "env-omnivoice", "omnivoice"], "where": "~/Models/AudioStudio/omnivoice",
      "license": "CC-BY-NC 4.0: ห้ามใช้เชิงพาณิชย์", "license_url": "https://huggingface.co/k2-fsa/OmniVoice"},
-    {"id": "ace-step", "title": "ACE-Step 1.5", "about": "สร้างเพลงและดนตรีประกอบจากข้อความ", "ram_gib": 17,
+    {"id": "ace-step", "title": "ACE-Step 1.5", "about": "สร้างเพลงและดนตรีประกอบจากข้อความ", "ram_gib": 11,
      "parts": ["env-music", "ace-step"], "where": "~/Models/AudioStudio/ACE-Step-1.5",
      "license": "MIT", "license_url": "https://huggingface.co/ACE-Step/Ace-Step1.5"},
     {"id": "stable-audio", "title": "Stable Audio Open 1.0", "about": "สร้างเสียงประกอบและเสียงบรรยากาศ ยาวไม่เกิน 47 วินาที", "ram_gib": 9, "gated": True,

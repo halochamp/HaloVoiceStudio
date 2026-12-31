@@ -591,7 +591,7 @@ class MusicSlot(unittest.TestCase):
         h = self.make()
         try:
             done = h.wait(h.submit(engine="acestep", text="x")["id"])
-            self.assertEqual(h.args_of(done)["cache_mib"], "512")
+            self.assertEqual(h.args_of(done)["cache_mib"], "128")
         finally:
             h.close()
 
@@ -813,6 +813,45 @@ class MusicJobScript(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
         # the 256-wide layer becomes QuantizedLinear; the one whose input (100) is not a multiple of 64 stays; no decoder -> not applied
         self.assertEqual(proc.stdout.strip().splitlines()[-2:], ["True QuantizedLinear Linear True True", "False"])
+
+    @unittest.skipUnless(ACE_PYTHON.is_file(), "the acestep uv env (with MLX) is not on this machine")
+    def test_layers_read_from_the_ssd_equal_the_file_and_a_strange_file_is_refused(self):
+        script = (
+            "import sys, tempfile, pathlib; sys.path.insert(0, %r)\n"
+            "import mlx.core as mx, music_stream\n"
+            "tmp = pathlib.Path(tempfile.mkdtemp()); mx.random.seed(1)\n"
+            "names = ('mlp.up_proj.weight', 'norm.weight', 'scale_shift_table')\n"
+            "w = {f'decoder.layers.{i}.{n}': mx.random.normal((3 + i, 8)).astype(mx.bfloat16) for i in range(3) for n in names}\n"
+            "mx.save_safetensors(str(tmp / 'a.safetensors'), {**w, 'encoder.x': mx.zeros((4,))})\n"
+            "f = music_stream.LayerFile(str(tmp / 'a.safetensors')); same = []\n"
+            "for i in (0, 1, 2, 0, 2, 1, 1):\n"      # in order, round again, out of order, the same one twice
+            "    got = dict(f.weights(i)); same.append(sorted(got) == sorted(names) and all(v.dtype == mx.float32 and\n"
+            "        mx.array_equal(v, w[f'decoder.layers.{i}.{n}'].astype(mx.float32)).item() for n, v in got.items()))\n"
+            "print(all(same), len(same))\n"
+            "w['decoder.layers.1.norm.weight'] = mx.zeros((4, 8)); mx.save_safetensors(str(tmp / 'b.safetensors'), w)\n"
+            "try: music_stream.LayerFile(str(tmp / 'b.safetensors')); print('taken')\n"
+            "except ValueError as exc: print('refused', 'not bfloat16' in str(exc))\n" % str(ROOT / "engine"))
+        proc = subprocess.run([str(ACE_PYTHON), "-c", script], capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+        self.assertEqual(proc.stdout.strip().splitlines(), ["True 7", "refused True"])
+
+    @unittest.skipUnless(ACE_PYTHON.is_file(), "the acestep uv env (with MLX) is not on this machine")
+    def test_sound_decoded_in_pieces_is_the_sound_decoded_whole(self):
+        script = (
+            "import sys; sys.path.insert(0, %r)\n"
+            "import mlx.core as mx, music_stream\n"
+            "class Dit: pass\n"
+            "seen = []\n"
+            "def decode(z):\n"            # looks 10 frames to each side and gives 4 samples for a frame, like the real one in small
+            "    seen.append(z.shape[1]); p = mx.pad(z, ((0, 0), (10, 10), (0, 0)))\n"
+            "    y = sum(p[:, i:i + z.shape[1]] * (i + 1) for i in range(21)); return mx.repeat(y, 4, axis=1)\n"
+            "dit = Dit(); dit._resolve_mlx_decode_fn = lambda: decode; music_stream.decode_in_pieces(dit)\n"
+            "for n in (1, 20, 160, 192, 193, 777):\n"
+            "    z = mx.random.normal((1, n, 2)); whole = decode(z); seen.clear()\n"
+            "    print(mx.array_equal(dit._mlx_decode_single(z), whole).item(), max(seen) <= 192)\n" % str(ROOT / "engine"))
+        proc = subprocess.run([str(ACE_PYTHON), "-c", script], capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+        self.assertEqual(proc.stdout.strip().splitlines(), ["True True"] * 6)
 
     def test_replayed_plan_refuses_a_different_language_model_request(self):
         mod = self.load_module()

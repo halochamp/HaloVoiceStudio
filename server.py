@@ -66,10 +66,10 @@ ENGINE_DEFAULT_SPEED = {"drama3": 1.0, "omnivoice": 1.15}   # Drama-3 has no spe
 SPEED_RANGE = (0.8, 1.2)
 MUSIC_SECONDS = (10.0, 180.0)   # ACE-Step takes 10-600 s; the cap keeps one job inside a sensible time on this Mac
 MUSIC_DEFAULT_SECONDS = 30.0
-MUSIC_CACHE_MIB = int(os.environ.get("VOICESTUDIO_ACE_CACHE_MIB", "512"))   # MLX buffer-cache cap: measured peak 28 GiB instead of 39 GiB
+MUSIC_CACHE_MIB = int(os.environ.get("VOICESTUDIO_ACE_CACHE_MIB", "128"))   # MLX buffer-cache cap: without it 22 GiB of used buffers stay while the sound is decoded
 MUSIC_BITS_CHOICES = (32, 16, 8)   # model precision of ACE-Step (engine/music_job.py): 16 = bfloat16, 8 = bfloat16 + 8-bit DiT (float16 gave NaN with lyrics)
 MUSIC_BITS_DEFAULT = int(os.environ.get("VOICESTUDIO_ACE_BITS", "32"))
-MUSIC_ALLOW_WITH_BIG = os.environ.get("VOICESTUDIO_MUSIC_WITH_BIG") == "1"   # music peaks at 17-22 GiB at 32 bit (engine/music_job.py, low-RAM parts): refuse while a big model server from VOICESTUDIO_BIG_PORTS is up unless this is set
+MUSIC_ALLOW_WITH_BIG = os.environ.get("VOICESTUDIO_MUSIC_WITH_BIG") == "1"   # music needs about 10 GiB (engine/music_job.py): refuse while a big model server from VOICESTUDIO_BIG_PORTS is up unless this is set
 SFX_SECONDS = (1.0, 47.0)       # Stable Audio Open's own limit
 SFX_DEFAULT_SECONDS = 10.0
 SFX_STEPS = (10, 200)
@@ -106,7 +106,7 @@ ENGINES = {
     "omnivoice": {"kind": "speech", "label": "OmniVoice",
                   "about": "Thai + English (reads English directly); can also design a voice from traits",
                   "license": "CC-BY-NC 4.0: personal / non-commercial use only"},
-    "acestep": {"kind": "music", "label": "ACE-Step 1.5", "about": "text to music (songs, background music); low-RAM parts: peak 17-22 GiB at 32 bit (30-600 s, measured)",
+    "acestep": {"kind": "music", "label": "ACE-Step 1.5", "about": "text to music (songs, background music); low RAM: about 10 GiB at 32 bit, its layers are read from the SSD",
                 "license": "MIT", "manifest": "manifest_audio.txt", "model": "ace-step",
                 "dest": AUDIO_MODELS / "ACE-Step-1.5", "runner": ROOT / "engine/music_job.py"},
     "sao": {"kind": "sfx", "label": "Stable Audio Open 1.0", "about": "text to sound effects and ambience, up to 47 s stereo",
@@ -328,7 +328,7 @@ def parse_music(body: dict, engine: str) -> dict:
         bits = 0
     if bits not in MUSIC_BITS_CHOICES:
         raise BadRequest(f"bits must be one of {', '.join(map(str, MUSIC_BITS_CHOICES))}",
-                         "32 = highest quality (default), 16 = bfloat16 (less RAM), 8 = bfloat16 + 8-bit DiT (least RAM, same speed). 4 bit was tested and drifts too far from the original sound.")
+                         "32 = highest quality and least RAM (default: its layers are read from the SSD), 16 = bfloat16, 8 = bfloat16 + 8-bit DiT: a little faster, about 3 GiB more RAM. 4 bit was tested and drifts too far from the original sound.")
     name = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:MAX_NAME]
     return {"engine": engine, "text": text, "lyrics": lyrics, "seconds": round(seconds, 1), "language": language, "seed": seed, "name": name,
             "lm": str(body.get("lm", "true")).casefold() not in ("false", "0", "no"), "bits": bits}
@@ -465,7 +465,7 @@ def create_job(params: dict) -> dict:
     if ENGINES[params["engine"]]["kind"] == "music" and not MUSIC_ALLOW_WITH_BIG:
         up = big_models_up()
         if up:
-            raise BadRequest("The big language model is running; music generation needs about 17-22 GiB on top of it",
+            raise BadRequest("The big language model is running; music generation needs about 10 GiB on top of it",
                              "Close that server first (or set VOICESTUDIO_MUSIC_WITH_BIG=1 if you know it fits), then submit again. "
                              f"Running: {', '.join(':' + str(m['port']) for m in up)}.", status=409)
     job_id = f"s-{time.strftime('%Y%m%d-%H%M%S')}-{random.randrange(16**4):04x}"
