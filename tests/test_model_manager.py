@@ -110,6 +110,7 @@ class ModelManagerTests(unittest.TestCase):
         (self.studio / "shared.txt").write_text(line("small.txt", folder="shared"))
         (self.studio / "gated.txt").write_text(line("other.bin", repo="gated", folder="gated"))
         (self.studio / "bad.txt").write_text(f"org/model@abc123|bad.bin|{len(FILES['bad.bin'])}|{'0' * 64}|~/Models/bad/bad.bin\n")
+        (self.studio / "raw.txt").write_text(line("big.bin", folder="raw"))
         (self.studio / "gone.txt").write_text("org/model@abc123|gone.bin|5|-|~/Models/gone/gone.bin\n")
         (self.studio / "huge.txt").write_text(f"org/model@abc123|huge.bin|{10**18}|-|~/Models/huge/huge.bin\n")
         self.models = self.home / "Models"
@@ -128,11 +129,14 @@ PARTS = {{
              "dest": HOME + "/tool.tar.gz", "unpack": HOME + "/two/bin", "check": [HOME + "/two/bin/tool_cli"], "remove": [HOME + "/two/bin"]}},
     "made": {{"kind": "made", "title": "made", "size_gb": 0.001, "check": [HOME + "/made/ok"], "remove": [HOME + "/made"],
              "run": [sys.executable, "-c", "import os,sys; os.makedirs(sys.argv[1]); open(sys.argv[1] + '/ok', 'w').write('x')", HOME + "/made"]}},
+    "conv": {{"kind": "made", "title": "conv", "size_gb": 0.001, "source": "raw.txt", "check": [HOME + "/conv/ok"], "remove": [HOME + "/conv"], "run": [
+        [sys.executable, "-c", "import os,sys; os.makedirs(sys.argv[1], exist_ok=True); assert os.path.getsize(sys.argv[2])", HOME + "/conv", HOME + "/raw/big.bin"],
+        [sys.executable, "-c", "import os,sys; os.path.exists(sys.argv[2]) and sys.exit(3); open(sys.argv[1] + '/ok', 'w').write('x')", HOME + "/conv", HOME + "/fail"]]}},
 }}
 def m(mid, parts, **more):
     return {{"id": mid, "title": mid, "about": "", "license": "", "license_url": "https://example.org", "parts": parts, **more}}
 MODELS = [m("one", ["shared", "a"], choice="job", ram_gib=1), m("two", ["shared", "tool", "b"], choice="job", ram_gib=2), m("gated", ["gated"], gated=True),
-          m("bad", ["bad"]), m("gone", ["gone"]), m("huge", ["huge"]), m("made", ["b", "made"])]
+          m("bad", ["bad"]), m("gone", ["gone"]), m("huge", ["huge"]), m("made", ["b", "made"]), m("conv", ["conv"])]
 ''')
         self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("HF_", "HALO_"))}, "HALO_HF_URL": self.url, "HALO_TRASH": str(self.trash),
                     "HALO_DOWNLOAD_RETRIES": "2", "HALO_DOWNLOAD_PAUSE": "0.05", "HF_HOME": str(self.dir / "no-token")}
@@ -256,6 +260,24 @@ MODELS = [m("one", ["shared", "a"], choice="job", ram_gib=1), m("two", ["shared"
         FakeHub.log.clear()
         self.assertEqual(self.run_cli("install", "made").returncode, 0)
         self.assertEqual(FakeHub.log, [], "nothing is fetched twice")
+
+    def test_a_source_is_fetched_for_the_conversion_and_goes_after_it(self) -> None:
+        before = self.row("conv")
+        self.assertEqual((before["to_download_exact"], before["state"], before["percent"]), (len(BIG), "missing", 0))
+        self.models.mkdir()
+        (self.models / "fail").touch()
+        self.assertEqual(self.run_cli("install", "conv").returncode, 1)
+        self.assertTrue((self.models / "raw/big.bin").is_file(), "a failed conversion keeps what was downloaded")
+        self.assertEqual(self.row("conv")["to_download_exact"], 0)
+        (self.models / "fail").unlink()
+        FakeHub.log.clear()
+        self.assertEqual(self.run_cli("install", "conv").returncode, 0)
+        self.assertEqual(FakeHub.log, [], "the source is not fetched again")
+        self.assertFalse((self.models / "raw/big.bin").exists())
+        after = self.row("conv")
+        self.assertEqual((after["state"], after["percent"], after["to_download_exact"], after["size_gb"]), ("installed", 100, 0, before["size_gb"]))
+        self.assertTrue(self.ask("delete", "conv")["ok"])
+        self.assertEqual(self.row("conv")["state"], "missing")
 
     def test_a_file_of_the_wrong_size_does_not_count(self) -> None:
         self.run_cli("install", "one")

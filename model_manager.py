@@ -13,7 +13,8 @@ The same file is in HaloImageStudio, HaloVideoStudio and HaloVoiceStudio; what a
   MODELS  what the user sees. Each one is made of parts; a part that two models share is downloaded once and deleted with the last.
   PARTS   {"kind": "files", "manifest": file}   weights: one line per file, repo@revision|path|size|sha256 or -|place
           {"kind": "archive", ...}              one packed file from the web that is checked, then unpacked
-          {"kind": "made", ...}                 files that a command makes from other parts (a conversion)
+          {"kind": "made", ...}                 files that a command makes from other parts (a conversion);
+                                                 "source": file = a list like a manifest: downloaded for the command, deleted after it
           {"kind": "env", ...}                  a Python environment; it stays when a model is deleted (small, and shared)
 
 A model is "installed" only when every file is there with its exact size. Downloads go on where they stopped, big files are
@@ -90,6 +91,11 @@ def rows(part: dict) -> list[dict]:
     return out
 
 
+def source_rows(part: dict) -> list[dict]:
+    """What a `made` part is made from, when that is downloaded for it alone."""
+    return rows({"manifest": part["source"]}) if part.get("source") else []
+
+
 def part_file(dest: Path) -> Path:
     return dest.with_name(dest.name + ".part")
 
@@ -111,14 +117,20 @@ def ready(part: dict) -> bool:
     return all(Path(p).exists() for p in part["check"])     # made, archive
 
 
+def here(all_rows: list[dict]) -> tuple[int, int]:
+    have = sum(min(r["size"], size_of(r["dest"]) or size_of(part_file(r["dest"]))) for r in all_rows)
+    return have, sum(r["size"] for r in all_rows)
+
+
 def sizes(part: dict) -> tuple[int, int]:
-    """(bytes that are here, bytes when complete)."""
+    """(bytes that are here, bytes when complete); the source of a `made` part counts until it is made."""
     if part["kind"] == "files":
-        all_rows = rows(part)
-        have = sum(min(r["size"], size_of(r["dest"]) or size_of(part_file(r["dest"]))) for r in all_rows)
-        return have, sum(r["size"] for r in all_rows)
+        return here(rows(part))
     total = int(part["size_gb"] * GB) if "size_gb" in part else int(part.get("size", 0))
-    return (total if ready(part) else 0), total
+    if ready(part):
+        return total, total
+    have, source = here(source_rows(part))
+    return have, total + source
 
 
 def read_state(mid: str) -> dict:
@@ -186,12 +198,16 @@ def free_bytes(m: dict) -> int:
 
 
 def describe(m: dict, ram: float) -> dict:
-    have = total = fetched = 0
+    have = total = fetched = passing = 0
     missing = []
     for pid, p in parts_of(m):
         h, t = sizes(p)
         have, total = have + h, total + t
-        fetched += t - h if p["kind"] != "made" else 0
+        if p["kind"] != "made":
+            fetched += t - h
+        elif not ready(p):
+            got, source = here(source_rows(p))
+            fetched, passing = fetched + source - got, passing + source
         if not ready(p):
             missing.append(pid)
     dl = read_state(m["id"])
@@ -203,7 +219,7 @@ def describe(m: dict, ram: float) -> dict:
         state = "missing"
     own = [p for pid, p in parts_of(m) if p["kind"] != "env" and pid not in needed_by_others(m["id"])]
     row = {k: m.get(k) for k in ("id", "title", "about", "license", "license_url", "notice", "warning", "gated", "ram_gib", "choice")}
-    row.update(state=state, size_gb=round(total / GB, 1), to_download_gb=round(max(fetched, 0) / GB, 1), to_download_exact=max(fetched, 0),
+    row.update(state=state, size_gb=round((total - passing) / GB, 1), to_download_gb=round(max(fetched, 0) / GB, 1), to_download_exact=max(fetched, 0),
                percent=round(100 * have / total, 1) if total else 100.0, step=dl.get("step") if state in ACTIVE else None,
                error=dl.get("error") if state == "error" else None, hint=dl.get("hint") if state == "error" else None,
                can_delete=state not in ACTIVE and any(paths_of(p) for p in own),
@@ -348,13 +364,19 @@ def fetch_part(part: dict) -> None:
             tar.extractall(folder, filter="data") if hasattr(tarfile, "data_filter") else tar.extractall(folder)
         packed.unlink()
     elif kind == "made":
-        run(part["run"])
+        for r in source_rows(part):
+            fetch(f"{HF}/{r['repo']}/resolve/{r['revision']}/{urllib.parse.quote(r['path'])}", r["dest"], r["size"], r["sha256"], r["path"])
+        for command in part["run"] if isinstance(part["run"][0], list) else [part["run"]]:
+            run(command)
     else:
         need_uv()
         for command in part["run"]:
             run(command, part.get("vars"))
     if not ready(part):
         raise Problem("a setup step ended but its files are not there", f"The log in {STATE} says why.")
+    if kind == "made":
+        for r in source_rows(part):
+            r["dest"].unlink(missing_ok=True)
 
 
 def install(mid: str) -> None:
@@ -433,7 +455,9 @@ def paths_of(part: dict) -> list[Path]:
         return [q for r in rows(part) for q in (r["dest"], part_file(r["dest"])) if q.is_file()]
     if part["kind"] == "env":
         return []
-    return [q for q in (Path(p) for p in part["remove"]) if q.exists()]
+    extra = [q for r in source_rows(part) for q in (r["dest"], part_file(r["dest"]))] if part["kind"] == "made" else []
+    whole = [Path(p) for p in part["remove"]]
+    return [q for q in whole + [e for e in extra if not any(e.is_relative_to(w) for w in whole)] if q.exists()]
 
 
 def needed_by_others(mid: str) -> set[str]:
