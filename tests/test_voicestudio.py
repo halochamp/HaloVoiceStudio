@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import shlex
 from pathlib import Path
 import shlex
@@ -306,8 +307,22 @@ class ServerTests(unittest.TestCase):
 
     def test_page_pins(self):
         page = self.h.call("/", raw=True)[1].decode("utf-8")
-        for needle in ("VoiceStudio", "โมเดลเสียง", "CC-BY-NC", "/api/jobs", "audio.m4a", "เพลงและเสียงประกอบ"):
+        for needle in ("VoiceStudio", "โมเดลเสียง", "CC-BY-NC", "/api/jobs", "audio.m4a", 'data-k="speech"', 'data-k="music"', 'data-k="sfx"', "Built with Fish Audio", "Powered by Stability AI"):
             self.assertIn(needle, page)
+
+    def test_the_files_of_the_page(self):
+        page = self.h.call("/", raw=True)[1].decode("utf-8")
+        for name in set(re.findall(r"/static/[\w.-]+\.\w+", page)) | {"/static/en_talk.webp", "/static/en_work.webp"}:
+            self.assertEqual(self.h.call(name, raw=True)[0], 200, name)
+        for bad in ("/static/../server.py", "/static/", "/static/no.css", "/static/x/studio.css"):
+            self.assertEqual(self.h.call(bad, raw=True)[0], 404, bad)
+
+    def test_many_requests_at_once_are_all_answered(self):
+        """With the usual queue of 5 connections a browser lost files: the Models button was not there."""
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(60) as pool:
+            answers = list(pool.map(lambda _: self.h.call("/models.js", raw=True)[0], range(240)))
+        self.assertEqual(set(answers), {200})
 
 
 class RemovedEngine(unittest.TestCase):

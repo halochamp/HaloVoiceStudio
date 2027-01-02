@@ -40,6 +40,7 @@ HOST = "127.0.0.1"
 PORT = int(os.environ.get("VOICESTUDIO_PORT", "8097"))
 OUT = Path(os.environ.get("VOICESTUDIO_OUT", ROOT / "outputs"))
 STATIC = ROOT / "index.html"
+STATIC_KINDS = {".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".webp": "image/webp"}      # the files in static/
 VOICES_DIR = Path(os.environ.get("VOICESTUDIO_VOICES", ROOT / "voices"))          # <id>/ref_voice.wav + ref_voice.txt (+ voice.json)
 WATCHDOG = Path(os.environ.get("VOICESTUDIO_WATCHDOG", ROOT / "weights"))   # the lists of every model's files (model_manager.py reads them too)
 # Python envs and model WEIGHTS live outside the repository, under ~/Models/AudioStudio (override: VOICESTUDIO_AUDIO_MODELS).
@@ -746,6 +747,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
+            elif (kind := STATIC_KINDS.get(Path(path).suffix)) and path == f"/static/{Path(path).name}" and (ROOT / path[1:]).is_file():
+                raw = (ROOT / path[1:]).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
             elif path == "/api/status":
                 self.send_json(status())
             elif path == "/models.js":
@@ -814,6 +822,8 @@ class Handler(BaseHTTPRequestHandler):
 class LocalServer(ThreadingHTTPServer):
     """ThreadingHTTPServer without the host-name lookup: its server_bind() calls socket.getfqdn(), a network (DNS) lookup that can take
     half a minute with a slow resolver; the studio talks to 127.0.0.1 and needs no name."""
+
+    request_queue_size = 128      # a page asks for many files at once; with the usual 5 some were refused and a button was missing
 
     def server_bind(self) -> None:
         import socketserver

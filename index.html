@@ -4,312 +4,241 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HaloVoiceStudio · เสียงและดนตรี</title>
+<link rel="icon" href="/static/haloendeavor-logo.svg">
+<link rel="stylesheet" href="/static/studio.css">
 <style>
-:root { --bg:#f6f7f9; --card:#fff; --ink:#1c2430; --muted:#667085; --line:#e3e7ee; --accent:#2f6df6; --accent-ink:#fff;
-        --warn-bg:#fff4e5; --warn-ink:#8a4b00; --err-bg:#fdecec; --err-ink:#9b1c1c; --ok-bg:#e8f6ee; --ok-ink:#17653a; }
-* { box-sizing: border-box; }
-body { margin:0; font:15px/1.5 -apple-system, "Helvetica Neue", "Thonburi", sans-serif; background:var(--bg); color:var(--ink); }
-header { padding:14px 22px; background:var(--card); border-bottom:1px solid var(--line); display:flex; gap:14px; align-items:baseline; flex-wrap:wrap; }
-header h1 { margin:0; font-size:19px; }
-header .badge { font-weight:600; background:#eef3ff; color:var(--accent); border-radius:6px; padding:2px 8px; font-size:13px; }
-header .lic { color:var(--muted); font-size:12.5px; flex:1 1 320px; }
-main { max-width:1180px; margin:18px auto; padding:0 16px; display:grid; grid-template-columns:minmax(300px,460px) minmax(0,1fr); gap:18px; }
-@media (max-width:860px) { main { grid-template-columns:minmax(0,1fr); } }
-.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
-.card h2 { margin:0 0 10px; font-size:15px; }
-label { display:block; font-size:13px; color:var(--muted); margin:10px 0 3px; }
-textarea, input, select { width:100%; font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
-textarea { min-height:150px; resize:vertical; }
-input[type=checkbox] { width:auto; margin-right:6px; }
-.row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-button { font:inherit; border:0; border-radius:8px; padding:9px 14px; background:var(--accent); color:var(--accent-ink); cursor:pointer; }
-button.ghost { background:#eef1f6; color:var(--ink); }
-button:disabled { opacity:.5; cursor:not-allowed; }
-.actions { display:flex; gap:10px; margin-top:14px; }
-.banner { border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:13.5px; }
-.banner.warn { background:var(--warn-bg); color:var(--warn-ink); }
-.banner.err { background:var(--err-bg); color:var(--err-ink); }
-.banner.ok { background:var(--ok-bg); color:var(--ok-ink); }
-.bar { height:10px; background:#e9edf4; border-radius:6px; overflow:hidden; margin:8px 0; }
-.bar > div { height:100%; background:var(--accent); width:0; transition:width .4s; }
-.muted { color:var(--muted); font-size:13px; }
-audio { width:100%; margin-top:6px; }
-.kv { display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13px; color:var(--muted); margin-top:8px; }
-.item { border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-bottom:8px; }
-.item .t { font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.slots .s { border:1px dashed var(--line); border-radius:8px; padding:8px 10px; margin-top:8px; font-size:13px; }
-.hidden { display:none; }
+.play{display:flex;align-items:center;gap:14px;margin:14px 0 0;background:var(--bg);border-radius:12px;padding:10px 14px}
+.wave{flex:1;display:flex;align-items:center;gap:2px;height:46px;cursor:pointer;min-width:0;border:0;background:none;padding:0}.wave u{flex:1;background:#c7d2fe;border-radius:3px;min-width:1px}.wave u.d{background:var(--accent)}
+.time{font-size:14px;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.words{white-space:pre-wrap;font-size:17px;line-height:1.75;margin:14px 0 0;max-height:230px;overflow:auto;overflow-wrap:anywhere}
+.row{display:flex;align-items:center;gap:12px;border-radius:12px;padding:8px 10px;cursor:pointer}.row:hover{background:var(--bg)}.row.cur{background:var(--accent-soft)}.row.cur .round{background:#fff}.row .t{flex:1;min-width:0;border:0;background:none;text-align:left;padding:0}.row .t b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row .t small{color:var(--muted);font-size:13.5px}
+@media(max-width:600px){.wave u:nth-child(even){display:none}}
 </style>
 </head>
 <body>
-<header>
-  <h1>HaloVoiceStudio</h1><span class="badge">Drama-3 · OmniVoice</span>
-  <span class="lic" id="license">อ่านข้อความเป็นเสียงไทย/อังกฤษด้วยโมเดลในเครื่อง · Drama-3: Built with Fish Audio · OmniVoice ใช้เชิงพาณิชย์ไม่ได้ (CC-BY-NC) · เสียงตัวอย่างบางตัวใช้ส่วนตัวเท่านั้น (ดูหมายเหตุใต้ชื่อเสียง)</span>
-</header>
-<main>
-<section>
-  <div id="banners"></div>
-  <div class="card">
-    <h2>สั่งสร้างเสียงพูด</h2>
-    <div class="row">
-      <div><label for="engine">โมเดลเสียง</label><select id="engine"></select></div>
-      <div id="vmode-box"><label for="vmode">แหล่งเสียง</label>
-        <select id="vmode"><option value="ref">ใช้เสียงอ้างอิง</option><option value="design">ออกแบบเสียงจากลักษณะ (OmniVoice)</option></select></div>
-    </div>
-    <div id="ref-box"><label for="voice">เสียง</label><select id="voice"></select></div>
-    <div id="design-box" class="hidden">
-      <div class="row" id="design-traits"></div>
-      <div class="row"><div><label for="seed">seed (เว้นว่าง = สุ่ม · seed เดิม + ลักษณะเดิม = เสียงใกล้เคียงเดิม)</label><input id="seed" type="number" min="0" step="1" placeholder="สุ่ม"></div><div></div></div>
-    </div>
-    <div class="muted" id="engine-note" style="margin-top:6px"></div>
-    <div class="muted" id="voice-note"></div>
-    <label for="text">ข้อความ · ตัวเลขในประโยคไทยถูกแปลงเป็นคำอ่านไทยอัตโนมัติ</label>
-    <textarea id="text" placeholder="สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด เพิ่มขึ้น 0.8 เปอร์เซ็นต์"></textarea>
-    <div class="row">
-      <div><label for="speed">ความเร็ว (0.8–1.2)</label><input id="speed" type="number" min="0.8" max="1.2" step="0.05" value="1.15"></div>
-    </div>
-    <label for="name">ชื่องาน (ไม่บังคับ)</label>
-    <input id="name" maxlength="60" placeholder="เช่น narration-01">
-    <div class="muted" id="estimate" style="margin-top:8px"></div>
-    <div class="actions"><button id="go">สร้างเสียง</button><button id="cancel" class="ghost hidden">ยกเลิกงานนี้</button></div>
-  </div>
-  <div class="card hidden" id="music-card">
-    <h2>สร้างเพลง (ACE-Step 1.5)</h2>
-    <label for="m-text">อธิบายเพลง · สไตล์ อารมณ์ เครื่องดนตรี จังหวะ (ภาษาอังกฤษได้ผลดีที่สุด)</label>
-    <textarea id="m-text" style="min-height:70px" maxlength="500" placeholder="calm piano with soft strings, 70 bpm, warm and slow"></textarea>
-    <label for="m-lyrics">เนื้อร้อง (ไม่บังคับ · เว้นว่าง = เพลงบรรเลง)</label>
-    <textarea id="m-lyrics" style="min-height:70px" placeholder="[verse]&#10;..."></textarea>
-    <div class="row">
-      <div><label for="m-seconds">ความยาว (วินาที, 10–180)</label><input id="m-seconds" type="number" min="10" max="180" step="5" value="30"></div>
-      <div><label for="m-seed">seed (เว้นว่าง = สุ่ม)</label><input id="m-seed" type="number" min="0" step="1" placeholder="สุ่ม"></div>
-    </div>
-    <label><input type="checkbox" id="m-fast">ข้ามโมเดลภาษา (เร็วกว่า ใช้ RAM น้อยกว่า แต่แผนเพลงเรียบกว่า)</label>
-    <div class="row" style="margin-top:6px"><div><label for="m-bits">ความละเอียดโมเดล</label>
-      <select id="m-bits"><option value="32">32 bit · คุณภาพสูงสุด ใช้ RAM น้อยสุด (ค่าเริ่มต้น)</option><option value="16">16 bit · สร้างเร็วขึ้นเล็กน้อย RAM มากกว่า ~3 GiB</option><option value="8">8 bit · สร้างเร็วขึ้นเล็กน้อย RAM มากกว่า ~3 GiB เสียงต่างเล็กน้อย</option></select></div></div>
-    <div class="muted" id="m-estimate" style="margin-top:6px"></div>
-    <div class="actions"><button id="m-go">สร้างเพลง</button></div>
-  </div>
-  <div class="card hidden" id="sfx-card">
-    <h2>สร้างเสียงประกอบ (Stable Audio Open 1.0)</h2>
-    <label for="s-text">อธิบายเสียง (ภาษาอังกฤษ) · เช่น heavy rain on a tin roof, distant thunder</label>
-    <textarea id="s-text" style="min-height:60px" maxlength="500" placeholder="footsteps on gravel, slow, outdoors"></textarea>
-    <label for="s-negative">สิ่งที่ไม่ต้องการ (ไม่บังคับ)</label>
-    <input id="s-negative" maxlength="500" placeholder="low quality, music">
-    <div class="row">
-      <div><label for="s-seconds">ความยาว (วินาที, 1–47)</label><input id="s-seconds" type="number" min="1" max="47" step="1" value="10"></div>
-      <div><label for="s-seed">seed (เว้นว่าง = สุ่ม)</label><input id="s-seed" type="number" min="0" step="1" placeholder="สุ่ม"></div>
-    </div>
-    <div class="row">
-      <div><label for="s-steps">steps (10–200 · น้อย = เร็วแต่หยาบ)</label><input id="s-steps" type="number" min="10" max="200" step="10" value="100"></div><div></div>
-    </div>
-    <div class="muted" id="s-estimate" style="margin-top:6px"></div>
-    <div class="muted" id="s-notice" style="margin-top:6px"></div>
-    <div class="actions"><button id="s-go">สร้างเสียงประกอบ</button></div>
-  </div>
-  <div class="card hidden" id="status-card">
-    <h2 id="status-title">กำลังทำงาน</h2>
-    <div class="bar"><div id="bar"></div></div>
-    <div id="status-text" class="muted"></div>
-  </div>
-  <div class="card slots">
-    <h2>เพลงและเสียงประกอบ</h2>
-    <div class="muted">ดาวน์โหลดได้ที่ปุ่ม โมเดล ด้านบน</div>
-    <div id="slots"></div>
-  </div>
-</section>
-<section>
-  <div class="card hidden" id="result-card">
-    <h2 id="result-title">ผลลัพธ์</h2>
-    <audio id="player" controls></audio>
-    <div class="kv" id="result-kv"></div>
-    <div class="kv"><a id="dl-audio" href="#" download>ดาวน์โหลด m4a</a><a id="dl-script" href="#" target="_blank">สคริปต์</a><a id="dl-log" href="#" target="_blank">log</a></div>
-  </div>
-  <div class="card">
-    <h2>คลังเสียง</h2>
-    <div id="gallery"></div>
-    <div class="muted" id="gallery-empty">ยังไม่มีเสียง</div>
-  </div>
-</section>
-</main>
-<script>
-const $ = id => document.getElementById(id);
-let state = null, voices = [], currentJob = null, timer = null;
+<header class="top"><img src="/static/haloendeavor-logo.svg" alt=""><h1>HaloVoiceStudio</h1><span class="pill">สร้างเสียงในเครื่อง</span><span class="pill g">สำหรับ Mac ชิป Apple</span><span class="local">ไฟล์ของคุณอยู่ในเครื่องนี้</span></header>
+<main class="cols">
+<section class="card">
+  <div class="seg" role="tablist" aria-label="ประเภทเสียง" id="tabs"><button role="tab" data-k="speech">เสียงพูด</button><button role="tab" data-k="music">เพลง</button><button role="tab" data-k="sfx">เสียงประกอบ</button></div>
+  <div id="banners" style="margin-top:14px"></div>
 
-function el(tag, props = {}, text = "") {
-  const node = document.createElement(tag);
-  Object.assign(node, props);
-  if (text) node.textContent = text;
-  return node;
-}
+  <div id="speech-card">
+    <h2>โมเดล</h2><div id="engines"></div>
+    <div id="vmode-box"><h2>เสียงของใคร</h2><div class="seg" id="vmode"><button data-v="ref">เสียงอ้างอิง</button><button data-v="design">ออกแบบเสียงใหม่</button></div></div>
+    <div id="ref-box"><label class="lab" for="voice">เสียง</label><select class="in" id="voice"></select><p class="note" id="voice-note"></p></div>
+    <div id="design-box" class="hidden">
+      <div class="two" id="design-traits"></div>
+      <label class="lab" for="seed">เลขสุ่ม (seed)</label><input class="in" id="seed" type="number" min="0" step="1" placeholder="เว้นว่าง = สุ่มให้">
+      <p class="note">ใช้เลขเดิมกับลักษณะเดิม จะได้เสียงใกล้เคียงเดิม</p>
+    </div>
+    <h2><label for="text">ข้อความ</label></h2>
+    <textarea class="in" id="text" placeholder="สวัสดีครับ วันนี้ SET50 ปิดที่ 1,420.55 จุด เพิ่มขึ้น 0.8 เปอร์เซ็นต์"></textarea>
+    <p class="note" id="estimate">ตัวเลขในประโยคไทยอ่านเป็นคำไทยให้เอง</p>
+    <div id="speed-box"><h2><label for="speed">ความเร็ว</label></h2><div class="range"><input id="speed" type="range" min="0.8" max="1.2" step="0.05" value="1.15"><output id="speed-now"></output></div></div>
+    <label class="lab" for="name">ชื่องาน (ไม่บังคับ)</label><input class="in" id="name" maxlength="60" placeholder="เช่น narration-01">
+    <button class="go" id="go">สร้างเสียง</button>
+  </div>
+
+  <div class="hidden" id="music-card">
+    <h2><label for="m-text">อยากได้เพลงแบบไหน</label></h2>
+    <textarea class="in" id="m-text" maxlength="500" style="min-height:92px" placeholder="calm piano with soft strings, 70 bpm, warm and slow"></textarea>
+    <p class="note">บอกสไตล์ อารมณ์ เครื่องดนตรี และจังหวะ ภาษาอังกฤษได้ผลดีที่สุด</p>
+    <label class="lab" for="m-lyrics">เนื้อร้อง (เว้นว่าง = เพลงบรรเลง)</label><textarea class="in" id="m-lyrics" style="min-height:84px" placeholder="[verse]&#10;..."></textarea>
+    <h2><label for="m-seconds">ความยาว</label></h2><div class="range"><input id="m-seconds" type="range" min="10" max="180" step="5" value="30"><output id="m-seconds-now"></output></div>
+    <details class="more"><summary>ตั้งค่าเพิ่ม</summary>
+      <label class="lab" for="m-bits">ความละเอียดโมเดล</label>
+      <select class="in" id="m-bits"><option value="32">32 bit · คุณภาพสูงสุด ใช้ RAM น้อยสุด</option><option value="16">16 bit · เร็วขึ้นเล็กน้อย RAM เพิ่ม ~3 GiB</option><option value="8">8 bit · เร็วขึ้นเล็กน้อย เสียงต่างเล็กน้อย</option></select>
+      <label class="lab" for="m-seed">เลขสุ่ม (seed)</label><input class="in" id="m-seed" type="number" min="0" step="1" placeholder="เว้นว่าง = สุ่มให้">
+      <label class="tick"><input type="checkbox" id="m-fast"><span>ข้ามโมเดลภาษา: เร็วกว่าและใช้ RAM น้อยกว่า แต่เพลงเรียบกว่า</span></label>
+    </details>
+    <p class="note" id="m-estimate"></p>
+    <button class="go" id="m-go">สร้างเพลง</button>
+  </div>
+
+  <div class="hidden" id="sfx-card">
+    <h2><label for="s-text">อยากได้เสียงอะไร</label></h2>
+    <textarea class="in" id="s-text" maxlength="500" style="min-height:92px" placeholder="heavy rain on a tin roof, distant thunder"></textarea>
+    <p class="note">เขียนเป็นภาษาอังกฤษ</p>
+    <h2><label for="s-seconds">ความยาว</label></h2><div class="range"><input id="s-seconds" type="range" min="1" max="47" step="1" value="10"><output id="s-seconds-now"></output></div>
+    <details class="more"><summary>ตั้งค่าเพิ่ม</summary>
+      <label class="lab" for="s-negative">สิ่งที่ไม่ต้องการ</label><input class="in" id="s-negative" maxlength="500" placeholder="low quality, music">
+      <label class="lab" for="s-steps">จำนวนรอบ (steps) · น้อย = เร็วแต่หยาบ</label><div class="range"><input id="s-steps" type="range" min="10" max="200" step="10" value="100"><output id="s-steps-now"></output></div>
+      <label class="lab" for="s-seed">เลขสุ่ม (seed)</label><input class="in" id="s-seed" type="number" min="0" step="1" placeholder="เว้นว่าง = สุ่มให้">
+    </details>
+    <p class="note" id="s-estimate"></p>
+    <button class="go" id="s-go">สร้างเสียงประกอบ</button>
+  </div>
+</section>
+
+<div class="col">
+  <section class="card" id="out" aria-live="polite"></section>
+  <section class="card" id="library" hidden><h2>เสียงที่เคยสร้าง</h2><div id="gallery"></div></section>
+</div>
+</main>
+<footer class="foot"><p id="license">Drama-3: Built with Fish Audio · OmniVoice ใช้เชิงพาณิชย์ไม่ได้ (CC-BY-NC) · Stable Audio Open: Powered by Stability AI</p><p>โปรแกรม open source จาก <a href="https://haloendeavor.com" target="_blank" rel="noopener">haloendeavor.com</a> · โมเดลโหลดจากผู้พัฒนาแต่ละราย</p></footer>
+<audio id="player" preload="metadata"></audio>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let state = null, voices = [], currentJob = null, shown = null, engine = "", vmode = "ref", kind = localStorage.voiceTab || "speech", library = [];
+const KINDS = {speech: "speech-card", music: "music-card", sfx: "sfx-card"}, KIND_NAME = {music: "เพลง", sfx: "เสียงประกอบ"}, GO = ["go", "m-go", "s-go"];
+if (!(kind in KINDS)) kind = "speech";
+const ENGINE_ABOUT = {drama3: "ไทยและอังกฤษ ใส่อารมณ์ในข้อความได้ เช่น [whispering]", omnivoice: "ไทยและอังกฤษ ปรับความเร็วและออกแบบเสียงใหม่ได้"};
+const ENGINE_LICENSE = {drama3: "Built with Fish Audio · Fish Audio Community License", omnivoice: "CC-BY-NC 4.0 · ใช้เชิงพาณิชย์ไม่ได้"};
+const ICON = {play: '<svg viewBox="0 0 16 16"><path d="M4 2.2v11.6L13.5 8z"/></svg>', pause: '<svg viewBox="0 0 16 16"><path d="M3.5 2h3v12h-3zM9.5 2h3v12h-3z"/></svg>'};
+
+function el(tag, props = {}, ...kids) { const {data, ...rest} = props, n = Object.assign(document.createElement(tag), rest); if (data) Object.assign(n.dataset, data); n.append(...kids.filter(k => k !== null && k !== undefined && k !== "")); return n; }
 async function api(path, body) {
   const resp = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   return resp.json();
 }
-function banner(kind, text, hint) {
-  const box = el("div", {className: "banner " + kind}, text);
-  if (hint) box.appendChild(el("div", {className: "muted"}, hint));
-  $("banners").appendChild(box);
-}
-function fmt(sec) { sec = Math.max(0, Math.round(sec || 0)); return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0"); }
+const fmt = sec => { sec = Math.max(0, Math.round(sec || 0)); return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0"); };
+const openModels = () => document.querySelector(".hm-open")?.click();
 
+function say(look, text, ...buttons) { $("banners").replaceChildren(el("div", {className: "say " + look}, el("div", {}, text), ...buttons)); }
+
+// ── the order ──
 function renderStatus() {
-  $("banners").replaceChildren();
+  for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.k === kind);
+  for (const [k, id] of Object.entries(KINDS)) $(id).classList.toggle("hidden", k !== kind);
   const speech = Object.entries(state.engines).filter(([, e]) => e.kind === "speech");
-  const select = $("engine"), keep = select.value;
-  select.replaceChildren(...speech.map(([id, e]) => el("option", {value: id, disabled: !e.ready}, e.label + (e.ready ? "" : " (ยังไม่พร้อม)"))));
-  select.value = keep && state.engines[keep]?.ready ? keep : (state.defaults.engine in state.engines && state.engines[state.defaults.engine].ready ? state.defaults.engine : (speech.find(([, e]) => e.ready) || [""])[0]);
-  // An engine that is not installed is only greyed out in the list; a banner appears when NO speech engine can run.
-  if (!speech.some(([, e]) => e.ready)) banner("warn", "ยังไม่มีโมเดลเสียงพูดที่พร้อมใช้", "กดปุ่ม โมเดล ด้านบน แล้วเลือกดาวน์โหลดหนึ่งตัว");
-  if (state.big_models_up.length) banner("ok", "โมเดลใหญ่เปิดอยู่ (" + state.big_models_up.map(m => ":" + m.port).join(", ") + ") เสียงพูดใช้ร่วมกันได้ ไม่ต้องปิด");
-  const music = state.engines.acestep, sfx = state.engines.sao;
-  $("music-card").classList.toggle("hidden", !(music && music.ready));
-  $("sfx-card").classList.toggle("hidden", !(sfx && sfx.ready));
-  $("s-notice").textContent = sfx && sfx.ready ? (sfx.notice || "") + " · license: " + sfx.license : "";
-  const slots = $("slots"); slots.replaceChildren();
-  Object.entries(state.engines).filter(([, e]) => e.kind !== "speech").forEach(([, e]) => {
-    const box = el("div", {className: "s"});
-    box.appendChild(el("b", {}, e.label + (e.kind === "music" ? " · เพลง" : " · เสียงประกอบ")));
-    box.appendChild(el("div", {className: "muted"}, (e.ready ? "พร้อมใช้ (การ์ด" + (e.kind === "music" ? "สร้างเพลง" : "สร้างเสียงประกอบ") + "ด้านบน)" : "ยังไม่ได้ดาวน์โหลด กดปุ่ม โมเดล ด้านบน")));
-    if (e.license) box.appendChild(el("div", {className: "muted"}, "license: " + e.license));
-    slots.appendChild(box);
-  });
+  if (!state.engines[engine]?.ready) engine = (state.engines[state.defaults.engine]?.ready ? state.defaults.engine : speech.find(([, e]) => e.ready)?.[0]) || "";
+  const mine = Object.values(state.engines).filter(e => e.kind === kind), ready = mine.some(e => e.ready);
+  $("banners").replaceChildren();
+  if (!ready) say("", kind === "speech" ? "ยังไม่มีโมเดลเสียงพูดในเครื่อง โหลดอย่างน้อยหนึ่งตัวเพื่อเริ่ม" : `ต้องโหลดโมเดล ${mine[0]?.label || ""} ก่อน จึงจะสร้าง${KIND_NAME[kind]}ได้`, el("button", {className: "btn p", textContent: "เลือกโมเดล", onclick: openModels}));
+  else if (state.big_models_up.length) say("ok", "โมเดลใหญ่เปิดอยู่ (" + state.big_models_up.map(m => ":" + m.port).join(", ") + ") เสียงพูดใช้ร่วมกันได้ ไม่ต้องปิด");
+  const old = document.activeElement?.id;
+  $("engines").replaceChildren(...speech.map(([id, e]) => el("div", {className: "pick" + (engine === id ? " on" : "") + (e.ready ? "" : " off")},
+    el("input", {type: "radio", name: "engine", id: "e-" + id, checked: engine === id, disabled: !e.ready, onchange: () => { engine = id; renderStatus(); }}),
+    el("label", {htmlFor: "e-" + id}, el("b", {}, e.label), el("small", {}, ENGINE_ABOUT[id] || e.about), el("small", {}, ENGINE_LICENSE[id] || e.license)),
+    e.ready ? null : el("button", {className: "btn small", textContent: "โหลด", onclick: openModels}))));
+  if (old?.startsWith("e-")) $(old)?.focus();
   onEngine();
-  $("go").disabled = !select.value || !!currentJob;
-  $("m-go").disabled = !!currentJob; $("s-go").disabled = !!currentJob;
+  for (const id of GO) $(id).disabled = !!currentJob || !ready;
   updateMusicEstimate(); updateSfxEstimate();
 }
-function updateSfxEstimate() {
-  const est = state.estimates.sao, steps = Number($("s-steps").value) || 0;
-  $("s-estimate").textContent = est && steps ? "ประมาณ " + fmt(est.seconds_per_step * steps) + " นาที (จากงานเก่า " + est.samples + " งาน · ใช้เวลาตาม steps ไม่ตามความยาวเสียง)" : "";
-}
-function updateMusicEstimate() {
-  const est = state.estimates.acestep, sec = Number($("m-seconds").value) || 0;
-  $("m-estimate").textContent = est && sec ? "ประมาณ " + fmt(est.seconds_per_second * sec) + " นาที (จากงานเพลงเก่า " + est.samples + " งาน รวมเวลาโหลดโมเดล)" : "";
-}
-const TRAIT_LABELS = {gender: "เพศ", age: "อายุ", pitch: "ระดับเสียง", style: "สไตล์", accent: "สำเนียงอังกฤษ"};
-function renderDesign() {
-  const box = $("design-traits"); box.replaceChildren();
-  Object.entries(state.design_traits).forEach(([group, traits]) => {
-    const cell = el("div"); cell.appendChild(el("label", {htmlFor: "dt-" + group}, TRAIT_LABELS[group] || group));
-    const select = el("select", {id: "dt-" + group});
-    select.appendChild(el("option", {value: ""}, "ไม่ระบุ"));
-    traits.forEach(t => select.appendChild(el("option", {value: t}, t)));
-    select.onchange = updateEstimate; cell.appendChild(select); box.appendChild(cell);
-  });
-}
-function designString() {
-  return Object.keys(state.design_traits).map(g => $("dt-" + g)?.value || "").filter(Boolean).join(", ");
-}
 function onEngine() {
-  const id = $("engine").value, e = state.engines[id];
-  $("engine-note").textContent = e ? e.about + " · license: " + e.license : "";
-  $("vmode-box").classList.toggle("hidden", id !== "omnivoice");
-  if (!$("speed").dataset.touched) $("speed").value = id === "omnivoice" ? "1.15" : "1.0";   // the engine's default until the user types one
-  const noSpeed = id === "drama3";
-  $("speed").disabled = noSpeed;   // Drama-3 has no speed control: the job always reads at 1.0
-  $("speed").title = noSpeed ? "โมเดลนี้ไม่มีตัวปรับความเร็ว" : "";
-  if (noSpeed) $("speed").value = "1.0";
-  if (id !== "omnivoice") $("vmode").value = "ref";
-  const design = $("vmode").value === "design";
-  $("ref-box").classList.toggle("hidden", design);
-  $("design-box").classList.toggle("hidden", !design);
+  const omni = engine === "omnivoice";
+  $("vmode-box").hidden = !omni; $("speed-box").hidden = !omni;      // Drama-3 has no speed control: the job always reads at 1.0
+  if (!omni) vmode = "ref";
+  for (const b of $("vmode").children) b.setAttribute("aria-pressed", b.dataset.v === vmode);
+  $("ref-box").classList.toggle("hidden", vmode === "design"); $("design-box").classList.toggle("hidden", vmode !== "design");
   updateEstimate();
 }
 function updateEstimate() {
-  const est = state.estimates[$("engine").value], chars = $("text").value.trim().length;
-  const sec = est ? est.seconds_per_char * chars : 0;
-  $("estimate").textContent = est && chars ? "ประมาณ " + (sec < 60 ? Math.max(1, Math.round(sec)) + " วินาที" : fmt(sec) + " นาที") + " (จากงานเก่า " + est.samples + " งานบนเครื่องนี้ รวมเวลาโหลดโมเดล)" : (chars ? "ยังไม่มีงานเก่าให้ประมาณเวลา" : "");
+  const est = state.estimates[engine], chars = $("text").value.trim().length, sec = est ? est.seconds_per_char * chars : 0;
+  $("speed-now").textContent = Number($("speed").value).toFixed(2) + " เท่า";
+  $("estimate").textContent = !chars ? "ตัวเลขในประโยคไทยอ่านเป็นคำไทยให้เอง" : chars.toLocaleString() + " ตัวอักษร" + (est ? " · ใช้เวลาประมาณ " + (sec < 60 ? Math.max(1, Math.round(sec)) + " วินาที" : fmt(sec) + " นาที") : "");
 }
-function renderVoices() {
-  const select = $("voice"), keep = select.value;
-  select.replaceChildren(...voices.map(v => el("option", {value: v.id}, v.label + (v.gender ? " · " + v.gender : ""))));
-  if (voices.some(v => v.id === keep)) select.value = keep;
-  onVoice();
+function updateMusicEstimate() {
+  const est = state.estimates.acestep, sec = Number($("m-seconds").value);
+  $("m-seconds-now").textContent = sec < 60 ? sec + " วินาที" : fmt(sec) + " นาที";
+  $("m-estimate").textContent = est ? "ใช้เวลาประมาณ " + fmt(est.seconds_per_second * sec) + " นาที รวมเวลาเปิดโมเดล" : "";
 }
-function onVoice() {
-  const v = voices.find(x => x.id === $("voice").value);
-  $("voice-note").textContent = v && v.note ? "หมายเหตุเสียง: " + v.note : "";
+function updateSfxEstimate() {
+  const est = state.estimates.sao, steps = Number($("s-steps").value);
+  $("s-seconds-now").textContent = $("s-seconds").value + " วินาที"; $("s-steps-now").textContent = steps + " รอบ";
+  $("s-estimate").textContent = est ? "ใช้เวลาประมาณ " + fmt(est.seconds_per_step * steps) + " นาที" : "";
 }
+const TRAIT_LABELS = {gender: "เพศ", age: "อายุ", pitch: "ระดับเสียง", style: "สไตล์", accent: "สำเนียงอังกฤษ"};
+const TRAITS = {male: "ชาย", female: "หญิง", child: "เด็ก", teenager: "วัยรุ่น", "young adult": "ผู้ใหญ่ตอนต้น", "middle-aged": "วัยกลางคน", elderly: "สูงอายุ", "very low pitch": "ต่ำมาก", "low pitch": "ต่ำ", "moderate pitch": "กลาง", "high pitch": "สูง", "very high pitch": "สูงมาก", whisper: "กระซิบ"};
+function renderDesign() {
+  $("design-traits").replaceChildren(...Object.entries(state.design_traits).map(([group, traits]) => el("div", {}, el("label", {className: "lab", htmlFor: "dt-" + group}, TRAIT_LABELS[group] || group),
+    el("select", {className: "in", id: "dt-" + group}, el("option", {value: ""}, "ไม่ระบุ"), ...traits.map(t => el("option", {value: t}, TRAITS[t] || t.replace(" accent", "")))))));
+}
+const designString = () => Object.keys(state.design_traits).map(g => $("dt-" + g)?.value || "").filter(Boolean).join(", ");
+function renderVoices() { $("voice").replaceChildren(...voices.map(v => el("option", {value: v.id}, v.label + (v.gender ? " · " + v.gender : "")))); onVoice(); }
+function onVoice() { const v = voices.find(x => x.id === $("voice").value); $("voice-note").textContent = v?.note || ""; }
 
+async function send(body) {
+  for (const id of GO) $(id).disabled = true;
+  let resp; try { resp = await api("/api/jobs", body); } catch { resp = {error: "ติดต่อโปรแกรมไม่ได้ ลองเปิดโปรแกรมใหม่"}; }
+  if (!resp.ok) { renderStatus(); say("err", [resp.error, resp.hint].filter(Boolean).join(" · ")); $("banners").scrollIntoView({block: "nearest"}); return; }
+  currentJob = resp.job.id; $("player").pause(); renderStatus(); showJob(resp.job); poll();
+}
+function go() {
+  const design = engine === "omnivoice" && vmode === "design" ? designString() : "";
+  if (engine === "omnivoice" && vmode === "design" && !design) return say("", "เลือกลักษณะเสียงอย่างน้อยหนึ่งอย่างก่อน");
+  send({engine, voice: $("voice").value, text: $("text").value, speed: engine === "omnivoice" ? Number($("speed").value) : 1, name: $("name").value, design, seed: $("seed").value});
+}
+const goMusic = () => send({engine: "acestep", text: $("m-text").value, lyrics: $("m-lyrics").value, seconds: Number($("m-seconds").value), seed: $("m-seed").value, lm: !$("m-fast").checked, bits: Number($("m-bits").value)});
+const goSfx = () => send({engine: "sao", text: $("s-text").value, negative: $("s-negative").value, seconds: Number($("s-seconds").value), steps: Number($("s-steps").value), seed: $("s-seed").value});
+
+// ── the result ──
+const hello = (pose, title, text, ...more) => el("div", {className: "hello"}, el("img", {src: `/static/en_${pose}.webp`, alt: ""}), el("p", {}, el("b", {}, title), text), ...more);
+function showEmpty() { $("out").replaceChildren(hello("talk", "พิมพ์ข้อความ แล้วกดสร้างเสียง", "เสียงที่ได้จะขึ้นตรงนี้ ฟังและบันทึกได้ทันที")); }
 function showJob(job) {
-  $("status-card").classList.remove("hidden");
+  if (job.status === "done") return showResult(job);
+  shown = null;
+  const live = ["queued", "running"].includes(job.status);
+  if (!live) { $("out").replaceChildren(el("div", {className: "hello"}, el("p", {}, el("b", {}, job.status === "cancelled" ? "ยกเลิกแล้ว" : "สร้างไม่สำเร็จ"), job.error || job.message || ""), el("p", {}, el("a", {href: `/files/${job.id}/run.log`, target: "_blank"}, "ดูบันทึกการทำงาน")))); return; }
+  if (!$("bar")) $("out").replaceChildren(hello("work", "", "", el("div", {className: "bar"}, el("i", {id: "bar"})), el("button", {className: "btn", id: "cancel", textContent: "ยกเลิก", onclick: () => currentJob && api(`/api/jobs/${currentJob}/cancel`, {})})));
+  const p = $("out").querySelector("p");
+  p.replaceChildren(el("b", {}, job.status === "queued" ? "รอคิว" : `กำลังสร้าง ${Math.floor(job.percent || 0)}%`), (job.message || "") + (job.eta_s ? " · เหลือประมาณ " + fmt(job.eta_s) + " นาที" : ""));
   $("bar").style.width = (job.percent || 0) + "%";
-  const eta = job.eta_s ? " · เหลือราว " + fmt(job.eta_s) : "";
-  $("status-title").textContent = {queued: "รอคิว", running: "กำลังสร้าง", done: "เสร็จแล้ว", error: "ผิดพลาด", cancelled: "ยกเลิกแล้ว"}[job.status] || job.status;
-  $("status-text").textContent = (job.message || "") + eta + (job.error ? " · " + job.error : "");
-  $("cancel").classList.toggle("hidden", !["queued", "running"].includes(job.status));
-  if (job.status === "done") showResult(job);
 }
-function showResult(job) {
-  const music = job.kind === "music", sfx = job.kind === "sfx";
-  $("result-card").classList.remove("hidden");
-  const base = "/files/" + job.id + "/";
-  $("player").src = base + "audio.m4a";
-  $("dl-audio").href = base + "audio.m4a"; $("dl-audio").download = (job.params.name || job.id) + ".m4a";
-  $("dl-script").textContent = music || sfx ? "prompt" : "สคริปต์"; $("dl-script").href = base + "script.txt"; $("dl-log").href = base + "run.log";
-  $("result-title").textContent = "ผลลัพธ์ · " + job.params.engine + " · " + (music || sfx ? "seed " + job.params.seed : job.params.design ? "ออกแบบ: " + job.params.design : job.params.voice);
-  const kv = $("result-kv"); kv.replaceChildren();
-  [["ความยาว", fmt(job.duration_sec)], ["ใช้เวลา", job.elapsed_sec != null ? fmt(job.elapsed_sec) : "-"], music ? ["เนื้อร้อง", job.params.lyrics ? "มี" : "บรรเลง"] : sfx ? ["steps", job.params.steps] : ["ตัวอักษร", job.params.chars]]
-    .forEach(([k, v]) => kv.appendChild(el("span", {}, k + ": " + v)));
-  (job.warnings || []).forEach(w => kv.appendChild(el("span", {}, "⚠ " + w)));
-  if (sfx) kv.appendChild(el("span", {}, (state.engines.sao && state.engines.sao.notice) || "Powered by Stability AI"));
+const titleOf = job => job.params.name || job.params.text || job.id;
+const sourceOf = job => (state.engines[job.params.engine]?.label || job.params.engine) + (KIND_NAME[job.kind] ? " · " + KIND_NAME[job.kind] : job.params.design ? " · เสียงที่ออกแบบ" : "");
+async function showResult(job, play = false) {
+  shown = job;
+  const base = `/files/${job.id}/`, other = job.kind === "music" || job.kind === "sfx", au = $("player"), file = (job.params.name || job.id) + ".m4a";
+  au.src = base + "audio.m4a";
+  const facts = [sourceOf(job), "ยาว " + fmt(job.duration_sec) + " นาที", job.elapsed_sec != null ? "ใช้เวลาสร้าง " + fmt(job.elapsed_sec) + " นาที" : "", other && job.params.seed != null ? "seed " + job.params.seed : "", job.kind === "music" ? (job.params.lyrics ? "มีเนื้อร้อง" : "บรรเลง") : "",
+    state.engines[job.params.engine]?.notice, ...(job.warnings || []).map(w => "⚠ " + w)].filter(Boolean);
+  $("out").replaceChildren(
+    el("div", {className: "hd"}, el("b", {}, job.params.name || (KIND_NAME[job.kind] || "เสียงพูด") + "ของคุณ"), el("span", {className: "pill"}, fmt(job.duration_sec) + " นาที"),
+      el("div", {className: "b"}, el("a", {className: "btn", href: base + "run.log", target: "_blank"}, "บันทึกการทำงาน"), el("a", {className: "btn p", href: base + "audio.m4a", download: file}, "บันทึก .m4a"))),
+    el("div", {className: "play"}, el("button", {className: "round", id: "pp", ariaLabel: "เล่นหรือหยุด", innerHTML: ICON.play, onclick: () => au.paused ? au.play() : au.pause()}),
+      el("button", {className: "wave", id: "wave", ariaLabel: "เลื่อนไปยังจุดที่กด", onclick: e => { const r = $("wave").getBoundingClientRect(); au.currentTime = (au.duration || job.duration_sec) * (e.clientX - r.left) / r.width; au.play(); }}, ...Array.from({length: 120}, () => el("u", {style: "height:12%"}))), el("span", {className: "time", id: "time"}, "0:00")),
+    el("div", {className: "facts"}, ...facts.map(f => el("span", {}, f))), el("p", {className: "words", id: "words"}, job.params.text || ""));
+  renderGallery(); if (play) au.play();
+  drawWave(job);
 }
+async function drawWave(job) {      // the real shape of the sound, read from the file itself
+  try {
+    const ctx = new OfflineAudioContext(1, 1, 22050), sound = await ctx.decodeAudioData(await (await fetch(`/files/${job.id}/audio.m4a`)).arrayBuffer());
+    if (shown?.id !== job.id) return;
+    const data = sound.getChannelData(0), bars = $("wave").children, n = bars.length, step = Math.floor(data.length / n), top = [];
+    for (let i = 0; i < n; i++) { let m = 0; for (let j = i * step; j < (i + 1) * step; j += 8) m = Math.max(m, Math.abs(data[j])); top.push(m); }
+    const max = Math.max(...top, 1e-4); top.forEach((v, i) => bars[i].style.height = 10 + 90 * v / max + "%");
+  } catch { /* the plain line stays; the player works without it */ }
+}
+function progress() {
+  const au = $("player"); if (!shown || !$("wave")) return;
+  const part = au.currentTime / (au.duration || shown.duration_sec || 1), bars = $("wave").children;
+  for (let i = 0; i < bars.length; i++) bars[i].classList.toggle("d", i < bars.length * part);
+  $("time").textContent = fmt(au.currentTime); $("pp").innerHTML = au.paused ? ICON.play : ICON.pause;
+  const b = document.querySelector(".row.cur .round"); if (b) b.innerHTML = au.paused ? ICON.play : ICON.pause;
+}
+$("player").ontimeupdate = $("player").onplay = $("player").onpause = $("player").onended = progress;
+
+function renderGallery() {
+  $("library").hidden = !library.length;
+  $("gallery").replaceChildren(...library.map(j => {
+    const toggle = () => shown?.id === j.id ? ($("player").paused ? $("player").play() : $("player").pause()) : !currentJob && showResult(j, true);
+    return el("div", {className: "row" + (shown?.id === j.id ? " cur" : ""), onclick: toggle}, el("button", {className: "round light", ariaLabel: "ฟัง " + titleOf(j), innerHTML: ICON.play, onclick: e => { e.stopPropagation(); toggle(); }}),
+      el("div", {className: "t"}, el("b", {title: titleOf(j)}, titleOf(j)), el("small", {}, sourceOf(j))), el("span", {className: "time"}, fmt(j.duration_sec)),
+      el("a", {className: "btn small", href: `/files/${j.id}/audio.m4a`, download: (j.params.name || j.id) + ".m4a", onclick: e => e.stopPropagation()}, "บันทึก"));
+  }));
+}
+async function loadGallery() { library = (await api("/api/gallery")).items || []; renderGallery(); }
 async function poll() {
   if (!currentJob) return;
-  const resp = await api("/api/jobs/" + currentJob);
-  if (!resp.ok) { currentJob = null; return; }
-  showJob(resp.job);
-  if (["done", "error", "cancelled"].includes(resp.job.status)) { currentJob = null; $("go").disabled = false; $("m-go").disabled = false; $("s-go").disabled = false; loadGallery(); return; }
-  timer = setTimeout(poll, 1500);
-}
-async function go() {
-  const design = $("engine").value === "omnivoice" && $("vmode").value === "design" ? designString() : "";
-  if ($("vmode").value === "design" && $("engine").value === "omnivoice" && !design) { banner("warn", "เลือกลักษณะเสียงอย่างน้อยหนึ่งอย่างก่อน"); return; }
-  const body = {engine: $("engine").value, voice: $("voice").value, text: $("text").value, speed: Number($("speed").value) || ($("engine").value === "omnivoice" ? 1.15 : 1), name: $("name").value,
-                design: design, seed: $("seed").value};
-  $("go").disabled = true;
-  const resp = await api("/api/jobs", body);
-  if (!resp.ok) { $("go").disabled = false; $("status-card").classList.remove("hidden"); $("status-title").textContent = "ส่งงานไม่ได้"; $("status-text").textContent = resp.error + (resp.hint ? " · " + resp.hint : ""); return; }
-  currentJob = resp.job.id; showJob(resp.job); poll();
-}
-async function goMusic() {
-  const body = {engine: "acestep", text: $("m-text").value, lyrics: $("m-lyrics").value, seconds: Number($("m-seconds").value) || 30, seed: $("m-seed").value, lm: !$("m-fast").checked, bits: Number($("m-bits").value)};
-  $("m-go").disabled = true; $("go").disabled = true;
-  const resp = await api("/api/jobs", body);
-  if (!resp.ok) { $("m-go").disabled = false; $("go").disabled = false; $("status-card").classList.remove("hidden"); $("status-title").textContent = "ส่งงานไม่ได้"; $("status-text").textContent = resp.error + (resp.hint ? " · " + resp.hint : ""); return; }
-  currentJob = resp.job.id; showJob(resp.job); poll();
-}
-async function goSfx() {
-  const body = {engine: "sao", text: $("s-text").value, negative: $("s-negative").value, seconds: Number($("s-seconds").value) || 10, steps: Number($("s-steps").value) || 100, seed: $("s-seed").value};
-  $("s-go").disabled = true; $("m-go").disabled = true; $("go").disabled = true;
-  const resp = await api("/api/jobs", body);
-  if (!resp.ok) { $("s-go").disabled = false; $("m-go").disabled = false; $("go").disabled = false; $("status-card").classList.remove("hidden"); $("status-title").textContent = "ส่งงานไม่ได้"; $("status-text").textContent = resp.error + (resp.hint ? " · " + resp.hint : ""); return; }
-  currentJob = resp.job.id; showJob(resp.job); poll();
-}
-async function loadGallery() {
-  const resp = await api("/api/gallery");
-  const box = $("gallery"); box.replaceChildren();
-  (resp.items || []).forEach(j => {
-    const item = el("div", {className: "item"});
-    const who = j.kind === "music" ? "เพลง" : j.kind === "sfx" ? "เสียงประกอบ" : (j.params.design ? "ออกแบบ" : j.params.voice);
-    item.appendChild(el("div", {className: "t"}, j.params.engine + " · " + who + " · " + fmt(j.duration_sec) + " · " + (j.params.name || j.params.text)));
-    const player = el("audio", {controls: true, preload: "none"}); player.src = "/files/" + j.id + "/audio.m4a";
-    item.appendChild(player); box.appendChild(item);
-  });
-  $("gallery-empty").classList.toggle("hidden", !!(resp.items || []).length);
+  let resp; try { resp = await api("/api/jobs/" + currentJob); } catch { return setTimeout(poll, 3000); }
+  if (!resp.ok || ["done", "error", "cancelled"].includes(resp.job.status)) { currentJob = null; state = await api("/api/status"); renderStatus(); await loadGallery(); if (resp.ok) showJob(resp.job); else showEmpty(); return; }
+  showJob(resp.job); setTimeout(poll, 1500);
 }
 async function init() {
-  state = await api("/api/status");
-  voices = (await api("/api/voices")).voices || [];
-  renderStatus(); renderDesign(); renderVoices(); loadGallery();
-  if (state.running_job) { currentJob = state.running_job; poll(); }
-  const again = async () => { if (!currentJob) { state = await api("/api/status"); renderStatus(); } };
-  setInterval(again, 15000); window.addEventListener("halo-models", again);
+  state = await api("/api/status"); voices = (await api("/api/voices")).voices || [];
+  renderDesign(); renderVoices(); renderStatus(); showEmpty(); loadGallery();
+  if (state.running_job) { currentJob = state.running_job; renderStatus(); poll(); }
+  const again = async () => { if (!currentJob) { state = await api("/api/status"); if (!currentJob) renderStatus(); } };
+  setInterval(() => again().catch(() => {}), 15000); addEventListener("halo-models", again);
 }
-$("speed").oninput = () => { $("speed").dataset.touched = "1"; };
-$("engine").onchange = onEngine; $("vmode").onchange = onEngine; $("voice").onchange = onVoice; $("go").onclick = go; $("text").oninput = updateEstimate;
-$("m-go").onclick = goMusic; $("m-seconds").oninput = updateMusicEstimate; $("s-go").onclick = goSfx; $("s-steps").oninput = updateSfxEstimate;
-$("cancel").onclick = async () => { if (currentJob) await api("/api/jobs/" + currentJob + "/cancel", {}); };
+for (const b of $("tabs").children) b.onclick = () => { kind = localStorage.voiceTab = b.dataset.k; renderStatus(); };
+for (const b of $("vmode").children) b.onclick = () => { vmode = b.dataset.v; onEngine(); };
+$("voice").onchange = onVoice; $("text").oninput = $("speed").oninput = updateEstimate; $("m-seconds").oninput = updateMusicEstimate; $("s-steps").oninput = $("s-seconds").oninput = updateSfxEstimate;
+$("go").onclick = go; $("m-go").onclick = goMusic; $("s-go").onclick = goSfx;
 init();
 </script>
 <script src="/models.js"></script>

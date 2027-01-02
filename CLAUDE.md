@@ -32,6 +32,7 @@ Drama-3 Max about 12 GiB (the smaller editions about the size of their file), Om
 - `server.py` HTTP + queue + readiness · `voicestudio.py` CLI · `index.html` (Thai UI) · `start.sh`
 - `engine/` the engines, each run in its own uv env: `speech_job.py` (speech env), `worker_drama3.py` (runs audio.cpp's `audiocpp_cli`), `worker_omni.py` (omnivoice env), `textprep.py`, `audio.py`;
   `music_job.py` (acestep env, `setup_acestep_env.sh`), `sfx_job.py` (sao env, `setup_sao_env.sh`)
+- `static/` the look: `studio.css` (colours, cards, buttons) and `haloendeavor-logo.svg` are the same in the three Halo*Studio projects: change them together; `en_*.webp` is the mascot (empty page, working page). `server.py` serves only plain file names from it. Tell what the page says in Thai in `models.js` too: `THAI` translates the messages of `model_manager.py`
 - `model_manager.py` downloads, deletes and chooses models (page, CLI and install.sh all use it; the same file, `models.js`, `idle_exit.py` and `tests/test_model_manager.py` are in the three Halo*Studio projects: change them together) ·
   `model_list.py` what this studio offers · `weights/manifest_*.txt` `repo@revision|path|size|sha256|place` · `drama3_edition.py` which edition a job uses
 - An engine is ready only when every file has its exact size and its env exists. State, logs and the choice: `model_state/` (git-ignored).

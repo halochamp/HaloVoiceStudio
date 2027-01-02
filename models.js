@@ -1,31 +1,56 @@
 /* The "Models" window of the page: download, stop, delete and choose models. The same file is in HaloImageStudio, HaloVideoStudio and
    HaloVoiceStudio; the work is done by model_manager.py. It puts its own button into the page's header. */
 (() => {
+  // model_manager.py speaks English (the terminal uses it too); the page says the same in Thai. An unknown text is shown as it is.
+  const THAI = [
+    [/^(.+): the downloaded file is damaged/, n => n + ": ไฟล์ที่โหลดมาไม่สมบูรณ์ ลองใหม่ภายหลัง"],
+    [/^(.+): Hugging Face refused the download \((\d+)\)/, (n, c) => n + ": Hugging Face ไม่ให้ดาวน์โหลด (" + c + ") ตรวจว่ากดยอมรับเงื่อนไขในหน้าโมเดลแล้ว และโทเคนเป็นของบัญชีเดียวกัน"],
+    [/^(.+): the file is no longer at its source/, n => n + ": ไม่มีไฟล์นี้ที่ต้นทางแล้ว ใช้โปรแกรมรุ่นใหม่กว่านี้"],
+    [/^The disk is full/, () => "พื้นที่ในเครื่องเต็ม เพิ่มพื้นที่ว่าง แล้วกดดาวน์โหลดอีกครั้ง จะโหลดต่อจากเดิม"],
+    [/^(.+): no connection to (.+)/, (n, h) => n + ": ต่อ " + h + " ไม่ได้ ตรวจอินเทอร์เน็ต แล้วกดดาวน์โหลดอีกครั้ง จะโหลดต่อจากเดิม"],
+    [/^a setup step failed: (.+)/, (n, hint) => "ติดตั้งชุดโปรแกรมไม่สำเร็จ (" + n + ") ดูสาเหตุท้ายไฟล์บันทึก แล้วกดดาวน์โหลดอีกครั้ง" + folder(hint)],
+    [/^a setup step ended but its files are not there/, hint => "ติดตั้งจบแล้วแต่ไฟล์ไม่ครบ ดูสาเหตุในไฟล์บันทึก" + folder(hint)],
+    [/^Not enough disk space: ([\d.]+) GB/, (n, hint) => "พื้นที่ไม่พอ ต้องโหลดอีก " + n + " GB" + (/Free is ([\d.]+)/.test(hint) ? " ว่างอยู่ " + RegExp.$1 + " GB" : "") + " ลบโมเดลที่ไม่ได้ใช้ก่อน"],
+    [/^This model needs a Hugging Face token/, () => "โมเดลนี้ต้องใช้โทเคนของ Hugging Face จากบัญชีที่กดยอมรับเงื่อนไขแล้ว"],
+    [/^That is not a Hugging Face token/, () => "โทเคนไม่ถูกต้อง โทเคนของ Hugging Face ขึ้นต้นด้วย hf_ และไม่มีช่องว่าง"],
+    [/^The Trash did not take the files/, hint => "ย้ายไฟล์ไปถังขยะไม่ได้ ลบเองใน Finder" + folder(hint)],
+    [/^The model is downloading/, () => "โมเดลนี้กำลังดาวน์โหลด กดหยุดก่อน"],
+    [/^(.+) is not downloaded/, n => "ยังไม่ได้ดาวน์โหลด " + n],
+    [/^The studio is working/, () => "โปรแกรมกำลังทำงานอยู่ รอให้งานเสร็จ แล้วค่อยลบโมเดล"],
+  ];
+  const folder = hint => { const f = /(\/.+?)(?:\. | says|$)/.exec(hint || ""); return f ? " · " + f[1] : ""; };
+  const thai = (error, hint) => {
+    for (const [pattern, say] of THAI) { const m = pattern.exec(error || ""); if (m) return say(...m.slice(1), hint || ""); }
+    return [error, hint].filter(Boolean).join(" · ");
+  };
   const css = `
-  .hm-open { margin-left:auto; font:inherit; font-size:13.5px; font-weight:600; border:0; border-radius:8px; padding:8px 14px; background:var(--accent); color:#fff; cursor:pointer; white-space:nowrap; }
-  dialog.hm { width:min(780px, calc(100vw - 32px)); max-height:86vh; border:1px solid var(--line); border-radius:14px; padding:0; background:var(--card, var(--panel, #fff)); color:var(--ink); }
-  dialog.hm::backdrop { background:rgba(10,14,22,.5); }
-  .hm-top { position:sticky; top:0; z-index:1; display:flex; gap:12px; align-items:center; padding:16px 20px; background:inherit; border-bottom:1px solid var(--line); }
-  .hm-top h2 { margin:0; font-size:18px; flex:1; }
-  .hm-body { padding:4px 20px 20px; }
-  .hm-quiet, .hm-note { color:var(--muted, var(--mute, #667085)); font-size:13px; }
-  .hm-note { margin:12px 0 0; }
-  .hm-row { padding:16px 0; border-top:1px solid var(--line); display:grid; grid-template-columns:1fr auto; gap:6px 16px; align-items:start; }
-  .hm-row:first-of-type { border-top:0; }
-  .hm-name { font-weight:650; }
-  .hm-tag { font-size:12px; font-weight:600; border-radius:6px; padding:1px 7px; margin-left:6px; border:1px solid currentColor; }
-  .hm-good { color:#1a7f4b; } .hm-bad { color:#c0362c; }
+  .hm-open { font:inherit; font-size:14.5px; font-weight:600; border:1px solid var(--accent); border-radius:10px; padding:6px 15px; background:#fff; color:var(--accent); cursor:pointer; white-space:nowrap; }
+  .hm-open:hover { background:var(--accent); color:#fff; }
+  dialog.hm { width:min(760px, calc(100vw - 32px)); max-height:86vh; border:0; border-radius:18px; padding:0; background:var(--bg); color:var(--ink); box-shadow:0 24px 64px rgba(30,27,75,.28); }
+  dialog.hm::backdrop { background:rgba(30,27,75,.42); }
+  .hm-top { position:sticky; top:0; z-index:1; display:flex; gap:12px; align-items:center; padding:14px 22px; background:#fff; border-bottom:1px solid var(--line); }
+  .hm-top h2 { margin:0; font-size:19px; flex:1; }
+  .hm-body { padding:14px 22px 22px; }
+  .hm-quiet, .hm-note { color:var(--muted); font-size:14px; }
+  .hm-note { margin:0 0 10px; }
+  .hm-row { padding:14px 16px; margin-top:10px; border:1px solid var(--line); border-radius:14px; background:#fff; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 16px; align-items:center; }
+  .hm-name { font-weight:600; font-size:17px; }
+  .hm-tag { display:inline-block; font-size:13px; font-weight:600; border-radius:99px; padding:1px 10px; margin-left:8px; background:var(--accent-soft); color:var(--accent); }
+  .hm-tag.hm-good { background:var(--ok-soft); color:var(--ok); }
+  .hm-good { color:var(--ok); } .hm-bad { color:var(--bad); font-size:14.5px; }
   .hm-buttons { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
-  .hm button.hm-b { font:inherit; font-size:13.5px; border:1px solid var(--line); border-radius:8px; padding:7px 13px; background:transparent; color:var(--ink); cursor:pointer; width:auto; }
+  .hm button.hm-b { font:inherit; font-size:14.5px; font-weight:600; border:1px solid #cbd5e1; border-radius:10px; padding:6px 14px; background:#fff; color:var(--ink); cursor:pointer; width:auto; }
+  .hm button.hm-b:hover { border-color:var(--accent); }
   .hm button.hm-go { background:var(--accent); border-color:var(--accent); color:#fff; }
-  .hm button.hm-del { color:#c0362c; }
-  .hm button.hm-sure { background:#c0362c; border-color:#c0362c; color:#fff; }
+  .hm button.hm-del { border-color:transparent; background:none; color:var(--muted); font-weight:500; }
+  .hm button.hm-del:hover { border-color:transparent; color:var(--bad); }
+  .hm button.hm-sure { background:var(--bad); border-color:var(--bad); color:#fff; }
   .hm button:disabled { opacity:.5; cursor:default; }
   .hm-wide { grid-column:1 / -1; }
-  .hm-bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; margin:4px 0; }
+  .hm-bar { height:6px; border-radius:9px; background:#e0e7ff; overflow:hidden; margin:4px 0 6px; }
   .hm-bar i { display:block; height:100%; background:var(--accent); transition:width .6s; }
-  .hm input.hm-token { width:100%; font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; margin:6px 0; background:transparent; color:var(--ink); }
-  @media (max-width:560px) { .hm-row { grid-template-columns:1fr; } .hm-buttons { justify-content:flex-start; } }`;
+  .hm input.hm-token { width:100%; font:inherit; padding:9px 12px; border:1px solid #cbd5e1; border-radius:10px; margin:8px 0; background:#fff; color:var(--ink); }
+  @media (max-width:560px) { .hm-row { grid-template-columns:minmax(0,1fr); } .hm-buttons { justify-content:flex-start; } .hm-body { padding:12px 14px 18px; } }`;
   const make = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k !== null && k !== undefined)); return n; };
   document.head.append(make("style", {textContent: css}));
 
@@ -69,7 +94,7 @@
     delete message[id];
     try {
       const answer = await (await fetch("/api/models", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id, action, ...more})})).json();
-      if (!answer.ok) message[id] = {bad: true, text: [answer.error, answer.hint].filter(Boolean).join(" · ")};
+      if (!answer.ok) message[id] = {bad: true, text: thai(answer.error, answer.hint)};
       else if (action === "delete") message[id] = {text: answer.trash ? "ย้ายไปถังขยะแล้ว ล้างถังขยะเพื่อให้ได้พื้นที่คืน " + size(answer.freed_gb) : "ไม่มีไฟล์ของโมเดลนี้โดยเฉพาะให้ลบ"};
     } catch { message[id] = {bad: true, text: "ติดต่อโปรแกรมไม่ได้ ลองเปิดโปรแกรมใหม่"}; }
     ask = null;
@@ -105,8 +130,8 @@
     } else {
       if (m.state !== "installed") buttons.append(button(m.state === "missing" ? "ดาวน์โหลด" : "โหลดต่อ", "hm-go", go));
       if (m.choice && m.state === "installed" && !m.in_use) buttons.append(button("ใช้ตัวนี้", "hm-go", () => send(m.id, "use")));
-      if (m.can_delete) buttons.append(button("ลบ", "hm-del", () => { ask = {id: m.id, what: "delete"}; draw(); }));
-      if (m.state === "error") wide(make("div", {className: "hm-bad", textContent: [m.error, m.hint].filter(Boolean).join(" · ")}));
+      if (m.can_delete) buttons.append(button(m.state === "installed" ? "ลบ" : "ลบไฟล์ที่ค้าง", "hm-del", () => { ask = {id: m.id, what: "delete"}; draw(); }));
+      if (m.state === "error") wide(make("div", {className: "hm-bad", textContent: thai(m.error, m.hint)}));
       if (m.state === "stopped" || m.state === "cancelled") wide(make("div", {className: "hm-quiet", textContent: "หยุดไว้ที่ " + Math.floor(m.percent) + "% กดโหลดต่อเพื่อทำต่อจากเดิม"}));
       if (m.too_big && m.state !== "installed") wide(make("div", {className: "hm-quiet", textContent: "โมเดลนี้ใช้ RAM มากเมื่อเทียบกับเครื่องนี้ (" + Math.round(data.ram_gib) + " GB) อาจช้ามากหรือทำงานไม่จบ"}));
     }
